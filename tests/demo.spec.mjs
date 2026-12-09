@@ -1,10 +1,10 @@
 import {test, expect} from '@playwright/test'
-import {card, tapHalf} from './helpers.mjs'
+import {card, tapHalf, track} from './helpers.mjs'
 
 // The demo's simulated players use the game's own rules (rules.js), so they behave like real phones
 
 async function demo(browser) {
-  const context = await browser.newContext({viewport: {width: 390, height: 844}})
+  const context = await track(await browser.newContext({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'}))
   const page = await context.newPage()
   page.on('pageerror', err => { throw err })
   // A fixed clock: the scripted demo game stands still, so only our own taps change anything

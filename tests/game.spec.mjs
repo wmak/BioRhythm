@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet, wait, newLogLine} from './helpers.mjs'
 
 test('host start life reaches the players who join', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
@@ -32,7 +32,7 @@ test('tapping an opponent changes their life through their phone, once even if a
   await b.evaluate(() => { window.__dropReplies = 1 })
   await tapHalf(card(a, 'Ben'), 'left', 1)
   await expect(myLife(b)).toHaveText('17')
-  await a.waitForTimeout(7000) // timeout + retry
+  await wait(a, 7000) // timeout + retry
   await expect(myLife(b)).toHaveText('17') // not 16: the resend is recognised and not applied twice
   await expect(card(a, 'Ben').locator('.l')).toHaveText('17')
 })
@@ -56,7 +56,7 @@ test('changes for a sleeping player arrive when they wake, and are dropped by a 
   await a.locator('#reset').click()
   await b.evaluate(() => { window.__offline = false })
   await expect(myLife(b)).toHaveText('20', {timeout: 10000})
-  await b.waitForTimeout(4000)
+  await wait(b, 4000)
   await expect(myLife(b)).toHaveText('20')
 })
 
@@ -65,9 +65,9 @@ test('reset asks first; Log revert and undoing a reset work for everyone', async
   const code = await host(a)
   await join(b, code)
   await tapHalf(a.locator('#tap-minus'), 'left', 3) // Ann 17
-  await b.waitForTimeout(2700)
+  await newLogLine(b)
   await tapHalf(b.locator('#tap-minus'), 'left', 5) // Ben 15
-  await b.waitForTimeout(2700)
+  await newLogLine(b)
   await tapHalf(a.locator('#tap-minus'), 'left', 4) // Ann 13
   // Revert to just after Ann's first change: Ann 17, Ben 20
   await a.locator('#hist-open').click()
@@ -81,7 +81,7 @@ test('reset asks first; Log revert and undoing a reset work for everyone', async
   await a.locator('#reset-cancel').click()
   await expect(myLife(a)).toHaveText('17')
   await tapHalf(b.locator('#tap-minus'), 'left', 2) // Ben 18
-  await b.waitForTimeout(2700)
+  await newLogLine(b)
   await a.locator('#reset-open').click()
   await a.locator('#reset').click()
   await expect(myLife(a)).toHaveText('20')

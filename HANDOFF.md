@@ -138,6 +138,7 @@ Tests in `tests/rooms-and-table.spec.mjs`.
 - Privacy: `sendDefaultPii` is false, no names are sent, and the room code (`#CODE`) is stripped from events, spans, logs and breadcrumbs. `tracePropagationTargets` is empty, so no tracing headers go to Scryfall or the relays.
 - The app talks to it through `window.obs` (`log`, `error`, `span`), which are no-ops when Sentry is off or blocked. Instrumented so far: failed state writes (`put`), each phone-to-phone change as an `adjust.request` span with its outcome (`askPeer`), "room opened" and "game state ready" logs with timing, and revert/restore logs. `console.warn` and `console.error` are captured as logs.
 - Not set: a `release`. Source maps aren't needed (nothing is minified).
+- **Blocked by an ad blocker:** `window.obs.blocked` becomes true (and `obs-blocked` fires on window) when the SDK script fails or loads empty, or when a no-cors `HEAD` to the DSN's envelope address fails after init. Never while offline. The home page then shows a small note (`#obs-note`, `app/lobby.js`). Tested with the script blocked (`tests/housekeeping.spec.mjs`); the reports-blocked case was checked once against the real SDK with all of `*.sentry.io` blocked.
 - The full test suite was not run after this change (William asked to skip it).
 
 ## Home page and header
@@ -170,9 +171,23 @@ Rules that keep this working:
 - **Redraw through `redraw()`** (in `sync.js`) after changing game state. It picks the table or the player screen. `renderTable`, `renderOthers` and `renderMe` are still called directly inside their own screen's module, and `publish()` still calls `renderMe()` only.
 - `scripts/check-syntax.mjs` checks every file in `app/`. To check imports and exports: `npx esbuild app.js --bundle --format=esm --outfile=/dev/null`.
 
+## Connections that fail in the real world, and the TURN relay slot (uncommitted)
+
+- **The problem (2026-12-09):** on the live site, phones on mobile data and on office Wi-Fi couldn't open direct connections to each other, so each kept its own totals. Sentry shows it as `room error {"code":"peer-connect-failed", ...}`. The deployed code itself syncs correctly when devices can reach each other. The network library and its settings didn't change in `418c7dc`.
+- **`turn.js`** (new, at the root) exports `TURN_SERVERS`, empty by default. William pastes his provider's servers there. `relayOptions()` in `app/sync.js` passes them to Trystero as `turnConfig`. Direct connections are still preferred.
+- **`?relay`** on the address forbids direct connections (`iceTransportPolicy: 'relay'`), to check that the relay works. It's ignored when no servers are set.
+- Verified over the real network: with no servers nothing changes; with servers they reach `RTCPeerConnection`; with `?relay` only relay candidates are allowed. Not verified: a real relay, since there are no credentials yet.
+- `sentry.js` now also strips `room-CODE` (the network library's error messages carried the room code to Sentry).
+- **Relay details can be typed on the invite screen** ("Players can't connect? Add a relay": server, username, password). `app/relay.js` keeps them on the phone (`biorhythm:relay`), expands a server name into the usual four addresses, and `roomUrl()` adds them to the link and QR as `#CODE~<base64>`. A joiner's phone stores them for that game (`biorhythm:relay:CODE`) and strips them from the address bar (`openFromHash` in `app.js`). Saving reconnects the phone (`rejoin`). `sentry.js` strips the `~…` part too. This way credentials never need to be in the repo; `turn.js` stays empty unless a site-wide relay is wanted.
+- Ideas not built: a "Can't connect to N players" warning, and a no-account fallback that carries game data over the public Nostr relays.
+- Testing real connections from one machine: launch Chromium with `--disable-features=WebRtcHideLocalIpsWithMdns`, otherwise two headless browsers on the same Mac can't connect.
+
 ## How to run things
 
-- **Tests:** `npm test` runs `scripts/check-syntax.mjs` and then the Playwright suite (system Chrome, `channel: 'chrome'`, ~20 s, 17 tests).
+- **Tests:** `npm test` runs `scripts/check-syntax.mjs` and then the Playwright suite: Playwright's Chrome headless shell (no `channel`; install once with `npx playwright install chromium-headless-shell`, 101 MB, already installed on this Mac), three quarters of the cores as workers, about 7 s for 59 tests (about 9 s for the whole command).
+  - **Test speed:** under `?testroom` the app's waiting timers run `SPEED` (10) times faster: `ms()` in `app/env.js` wraps the game grace period, retries and request timeouts, network re-checks, the Log save timer and the dice/pick animations. Not scaled: hold-for-±5 (real touches), the Scryfall throttle, the change budget, and Log grouping (it's compared with real taps, so it's 500 ms in tests). `testroom.js` scales its lag and heartbeat to match (heartbeat no faster than every 100 ms), and `tests/helpers.mjs` has `wait(page, realMs)` (scaled, at least 150 ms) and `newLogLine(page)`. A test checks the two speeds match. `?speed=1` on a test page runs it at real speed.
+  - **What made it slow before:** phones from earlier tests were never closed (they held Chrome's six connections per server, so later tests stalled), the test bus sent every message to every page in every room, and `host()` waited on five real clicks. Fixed: `track()` closes earlier tests' contexts, the bus routes by room, `host()` presses its setup buttons in the page.
+  - **Then:** the headless shell (instead of the installed Chrome, about 12.5 s) brought it to about 9 s; scaling the lag tests' 5 s watch window and narrowing test Log grouping to 500 ms brought it to about 7 s. 20× timers made it slower and flaky; Chrome flags barely helped.
   - The tests use `?testroom`, which loads `testroom.js` and talks over the demo server's message bus (`scripts/demo-server.mjs` on port 8099). No public relays are involved.
   - Note: `node --check app.js` on its own **doesn't** catch errors, because the file is treated as CommonJS. Use `npm run check`.
 - **Pre-commit:** `.claude/settings.json` has a PreToolUse hook on Bash that runs `scripts/precommit.sh` (npm test) before any `git commit` and blocks on failure. `.githooks/pre-commit` does the same for manual commits; enable it with `git config core.hooksPath .githooks`.

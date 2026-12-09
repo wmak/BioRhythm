@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, wait} from './helpers.mjs'
 
 test('dice, random opponent and random player show the same result everywhere', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), t = await phone(browser, 'Table', {width: 844, height: 390})
@@ -9,12 +9,12 @@ test('dice, random opponent and random player show the same result everywhere', 
   await expect(card(a, 'Ben')).toBeVisible()
   await a.locator('#rng-open').click()
   await a.locator('#rng-dice [data-sides="20"]').click()
-  await a.waitForTimeout(900)
+  await wait(a, 900)
   const rolled = await a.locator('#roll-v').textContent()
   await expect(b.locator('#roll-v')).toHaveText(rolled)
   await expect(t.locator('#roll-v')).toHaveText(rolled)
   // Random opponent from Ann's phone never picks Ann, and Ben's phone and the table agree
-  await a.waitForTimeout(2600)
+  await wait(a, 2600)
   await a.locator('#rng-open').click()
   await a.locator('#rng-opp').click()
   // The pool is everyone but Ann: Ben and the table's own seats

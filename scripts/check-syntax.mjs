@@ -7,7 +7,7 @@ import {join} from 'node:path'
 const dir = mkdtempSync(join(tmpdir(), 'bio-syntax-'))
 let bad = 0
 const parts = readdirSync('app').filter(f => f.endsWith('.js')).map(f => 'app/' + f)
-for (const f of ['app.js', ...parts, 'rules.js', 'sentry.js', 'demo.js', 'testroom.js', 'sw.js', 'scripts/demo-server.mjs', 'scripts/shot.mjs']) {
+for (const f of ['app.js', ...parts, 'rules.js', 'turn.js', 'sentry.js', 'demo.js', 'testroom.js', 'sw.js', 'scripts/demo-server.mjs', 'scripts/shot.mjs']) {
   const copy = join(dir, f.replace(/\//g, '_').replace(/\.js$/, '.mjs'))
   copyFileSync(f, copy)
   try { execFileSync(process.execPath, ['--check', copy], {stdio: 'pipe'}) }

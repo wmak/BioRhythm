@@ -76,6 +76,9 @@
         <p class="hint">A table phone sits in the middle and shows everyone's life. It isn't a player.</p>
       </div>
     </section>
+
+    <!-- Shown only when an ad blocker stops Sentry (see sentry.js) -->
+    <p id="obs-note" class="hint obs-note" hidden>Crash reports are blocked, probably by an ad blocker. The app works fine without them; allowing them helps fix bugs. They never include names or game codes.</p>
   </main>
 
   <!-- Game -->
@@ -213,6 +216,22 @@
     <div class="row">
       <button id="copy-link">Copy link</button>
       <button id="close-share" class="primary">Done</button>
+    </div>
+    <!-- Relay (TURN) details: for when phones can't connect directly. They go into the link and QR. -->
+    <button id="relay-toggle" class="link-btn" aria-expanded="false" aria-controls="relay-box">Players can't connect? Add a relay</button>
+    <div id="relay-box" class="relay-box" hidden>
+      <p class="hint">On mobile data or office Wi-Fi, phones often can't reach each other. A relay (TURN) server fixes that. Enter the details from your relay provider; they are added to the link and QR code above, so everyone who joins with them uses the relay.</p>
+      <label class="field"><span>Relay server</span>
+        <input id="relay-host" placeholder="example.relay.metered.ca" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
+      <label class="field"><span>Username</span>
+        <input id="relay-user" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
+      <label class="field"><span>Password</span>
+        <input id="relay-pass" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
+      <div class="row">
+        <button id="relay-clear">Remove</button>
+        <button id="relay-save" class="primary">Use relay</button>
+      </div>
+      <p class="hint" id="relay-status"></p>
     </div>
   </dialog>
 

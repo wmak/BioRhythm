@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, wait, newLogLine} from './helpers.mjs'
 
 // Network edge cases from the sync review: refreshes, reverts and resets racing each other,
 // phones with wrong clocks, and malformed or hostile messages from other peers.
@@ -20,15 +20,15 @@ for (const reload of [false, true]) test(`a revert reaches a sleeping phone${rel
   const code = await host(a)
   await join(b, code); await join(c, code)
   await expect(card(a, 'Cat')).toBeVisible(); await expect(card(a, 'Ben')).toBeVisible()
-  await a.waitForTimeout(3000)
+  await wait(a, 3000)
   await tapHalf(c.locator('#tap-minus'), 'left', 3)
   await expect(card(a, 'Cat').locator('.l')).toHaveText('17')
   await c.evaluate(() => { window.__offline = true })
   await expect(card(a, 'Cat')).toHaveClass(/offline/, {timeout: 6000})
   await revertToStart(a)
-  await a.waitForTimeout(1000)
+  await wait(a, 1000)
   // A refreshed phone must not overwrite the shared game state (and its revert) with a blank one
-  if (reload) { await b.reload(); await expect(card(b, 'Ann')).toBeVisible(); await b.waitForTimeout(1500) }
+  if (reload) { await b.reload(); await expect(card(b, 'Ann')).toBeVisible(); await wait(b, 1500) }
   await c.evaluate(() => { window.__offline = false })
   await expect(myLife(c)).toHaveText('20', {timeout: 10000})
 })
@@ -38,11 +38,11 @@ test('a tap made before a revert, arriving after it, is dropped', async ({browse
   const code = await host(c)
   await join(b, code); await join(a, code, {lat: 1500})
   await expect(card(a, 'Ben')).toBeVisible({timeout: 15000}); await expect(card(c, 'Ann')).toBeVisible()
-  await a.waitForTimeout(4000)
+  await wait(a, 4000)
   await tapHalf(card(a, 'Ben'), 'left', 2)
-  await c.waitForTimeout(100)
+  await wait(c, 100)
   await revertToStart(c)
-  await b.waitForTimeout(8000)
+  await wait(b, 8000)
   await expect(myLife(b)).toHaveText('20')
 })
 
@@ -51,7 +51,7 @@ test('commander damage sent right after a reset is not lost when the old request
   const code = await host(a)
   await join(b, code, {lat: 1200})
   await expect(card(a, 'Ben')).toBeVisible()
-  await a.waitForTimeout(3000)
+  await wait(a, 3000)
   await a.locator('#dealt-toggle').click()
   const chip = a.locator('#dealt-grid .cmd-chip').first()
   await tapHalf(chip, 'right', 1)
@@ -81,7 +81,7 @@ test('malformed change requests are refused and don\'t break the owner\'s record
   const code = await host(a)
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible()
-  await a.waitForTimeout(1500)
+  await wait(a, 1500)
   const ben = await uidOf(b)
   const epoch = await b.evaluate(() => {
     const k = Object.keys(localStorage).find(k => k.startsWith('biorhythm:room:'))
@@ -91,7 +91,7 @@ test('malformed change requests are refused and don\'t break the owner\'s record
   await req({d: -5, rid: 'f'.repeat(20000), epoch}) // oversized id: would bloat Ben's record
   await req({d: -5, rid: 'abcdef0123456789'}) // no epoch
   await req({d: -5, rid: '0123456789abcdef', epoch, kind: 'cmd', i: 0, src: 'x'.repeat(5000)}) // unknown source
-  await b.waitForTimeout(1500)
+  await wait(b, 1500)
   await expect(myLife(b)).toHaveText('20')
   // Ben's record still syncs normally
   await tapHalf(card(a, 'Ben'), 'left', 1)
@@ -129,7 +129,7 @@ test('a phone asleep through a restore shows "?" until it wakes', async ({browse
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible()
   await tapHalf(b.locator('#tap-minus'), 'left', 2) // Ben 18
-  await b.waitForTimeout(2700)
+  await newLogLine(b)
   await a.locator('#reset-open').click()
   await a.locator('#reset').click()
   await expect(myLife(b)).toHaveText('20')

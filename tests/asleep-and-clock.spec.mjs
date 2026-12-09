@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, openCreate} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, openCreate, wait} from './helpers.mjs'
 
 // Trystero forgets a phone's published state when it drops off (testroom.js does the same), so
 // the app keeps the last values it saw. And a phone whose clock is far off is told so.
@@ -28,7 +28,7 @@ test("a sleeping player's Log and art stay on other phones, even after a refresh
   await a.locator('#hist-sheet .sheet-x').click()
   await b.evaluate(() => { window.__offline = true })
   await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
-  await a.waitForTimeout(1200) // the remembered values are saved within a second
+  await wait(a, 1200) // the remembered values are saved within a second
   await expect(card(a, 'Ben').locator('.other-art div')).toHaveCount(1)
   await a.locator('#hist-open').click()
   await expect(a.locator('#hist-list .hist-row', {hasText: 'Ben −2'})).toBeVisible()
@@ -52,7 +52,7 @@ test("a sleeping table's seats stay on a phone", async ({browser}) => {
   const tiles = p.locator('#me-cmdbox .cmd-chip')
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   await t.evaluate(() => { window.__offline = true })
-  await p.waitForTimeout(3500) // gone after 2 s of silence
+  await wait(p, 3500) // gone after 2 s of silence
   await expect(tiles).toHaveCount(3)
   await tapHalf(tiles.first(), 'right', 1)
   await expect(myLife(p)).toHaveText('39')
@@ -66,7 +66,7 @@ for (const [offset, word] of [[30000, 'fast'], [-20000, 'slow']]) {
     await join(b, code)
     await expect(a.locator('#clock-warn')).toBeVisible()
     await expect(a.locator('#clock-warn-text')).toHaveText(new RegExp(`clock is (${Math.abs(offset / 1000) - 1}|${Math.abs(offset / 1000)}|${Math.abs(offset / 1000) + 1}) s ${word}`))
-    await b.waitForTimeout(1000)
+    await wait(b, 1000)
     await expect(b.locator('#clock-warn')).toBeHidden() // a phone on the right time hears nothing
     await a.locator('#clock-warn-x').click()
     await expect(a.locator('#clock-warn')).toBeHidden()

@@ -1,7 +1,7 @@
 // Changes to other players: queued, sent to the phone that owns the total, retried, and
 // shown at once. Also the other direction: requests from other phones to change mine.
 import {CHANGES, kindOf, validChange, applyChange} from '../rules.js'
-import {$, obs, store} from './env.js'
+import {$, ms, obs, store} from './env.js'
 import {CMD_SOURCES_MAX, currentEpoch, playerRec, tableSeatsOf} from './peers.js'
 import {adjust, applyOp, applyRevert, cleanRevert, me, myRevert, redraw, role, room, roomCode, selfUserId} from './sync.js'
 import {isLocal, tableMode} from './table.js'
@@ -107,7 +107,7 @@ export async function flushPending(id) {
   o.sending = true
   let res
   if (landed()) res = true
-  else try { res = await askPeer('life', () => adjust.request({to: id, d: o.d, rid: o.rid, epoch: o.epoch, rv: o.rv}, {target: peer, timeoutMs: 3000})) } catch {}
+  else try { res = await askPeer('life', () => adjust.request({to: id, d: o.d, rid: o.rid, epoch: o.epoch, rv: o.rv}, {target: peer, timeoutMs: ms(3000)})) } catch {}
   if (res !== true && res !== false && landed()) res = true
   o.sending = false
   if (outbox.get(id) !== o) return // cleared by a reset or revert meanwhile
@@ -139,7 +139,7 @@ export async function flushOps(id) {
   list.sending = true
   let res
   if (landed()) res = true
-  else try { res = await askPeer(kindOf(op), () => adjust.request({to: id, ...op}, {target: peer, timeoutMs: 3000})) } catch {}
+  else try { res = await askPeer(kindOf(op), () => adjust.request({to: id, ...op}, {target: peer, timeoutMs: ms(3000)})) } catch {}
   if (res !== true && res !== false && landed()) res = true
   list.sending = false
   if (ops.get(id) !== list) return // replaced by a reset, revert or reload meanwhile (#3)
@@ -157,7 +157,7 @@ setInterval(() => {
   if (!room) return
   for (const id of new Set([...pending.keys(), ...outbox.keys()])) flushPending(id)
   for (const id of ops.keys()) flushOps(id)
-}, 3000)
+}, ms(3000))
 
 // Request ids I've already applied, so a resent change is confirmed without applying it twice
 export const appliedKey = () => `biorhythm:applied:${roomCode}`

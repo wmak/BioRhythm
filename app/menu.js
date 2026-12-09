@@ -5,7 +5,8 @@ import {$, DEFAULT_LIFE} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
 import {allPlayers, currentEpoch, forgetPlayer, onlineUsers} from './peers.js'
-import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, roomCode, roomUrl, setGame, setMode} from './sync.js'
+import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
+import {myRelay, relayFor, setMyRelay} from './relay.js'
 import {tableAdopt, tableGame, tableMode} from './table.js'
 
 // ---------- Share sheet ----------
@@ -16,9 +17,38 @@ export function openShare() {
   qr.make()
   $('qr').innerHTML = qr.createSvgTag({cellSize: 6, margin: 2, scalable: true})
   $('share-code').textContent = roomCode
-  $('share-url').textContent = url
-  $('share-sheet').showModal()
+  // The relay details in the link are long and private: show that they're there, not what they are
+  $('share-url').textContent = url.replace(/~.*$/, ' + relay')
+  paintRelay()
+  if (!$('share-sheet').open) $('share-sheet').showModal()
 }
+
+// Relay details (see relay.js): typed here, kept on this phone, and carried in the link and QR
+function paintRelay(note) {
+  const mine = myRelay(), used = relayFor(roomCode)
+  $('relay-host').value = mine?.host ?? ''
+  $('relay-user').value = mine?.user ?? ''
+  $('relay-pass').value = mine?.pass ?? ''
+  $('relay-clear').disabled = !mine
+  $('relay-toggle').textContent = used ? 'Relay is on · change' : "Players can't connect? Add a relay"
+  $('relay-status').textContent = note ?? (used && !mine ? 'This game uses relay details from its invite link.' : used ? 'Relay is on. Share the link or QR code again so the others get it.' : '')
+}
+$('relay-toggle').onclick = () => {
+  const box = $('relay-box')
+  box.hidden = !box.hidden
+  $('relay-toggle').setAttribute('aria-expanded', String(!box.hidden))
+  if (!box.hidden) box.scrollIntoView({block: 'nearest'})
+}
+// Saving reconnects this phone so it uses the relay at once; the others need the new link
+function saveRelay(r) {
+  const on = setMyRelay(r, roomCode)
+  if (r && !on) { paintRelay('Fill in all three. The server is a name like example.relay.metered.ca.'); return }
+  openShare()
+  paintRelay(on ? 'Relay is on. Share the link or QR code again so the others get it.' : 'Relay removed.')
+  rejoin()
+}
+$('relay-save').onclick = () => saveRelay({host: $('relay-host').value.trim(), user: $('relay-user').value.trim(), pass: $('relay-pass').value.trim()})
+$('relay-clear').onclick = () => saveRelay(null)
 $('share').onclick = openShare
 $('copy-link').onclick = async () => {
   const url = roomUrl(roomCode)

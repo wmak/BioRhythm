@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, openCreate} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, openCreate, wait, newLogLine} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's invite sheet.
@@ -30,7 +30,7 @@ test('a code nobody started still works: taps on others, reverts, and a clear me
   await expect(card(a, 'Ben').locator('.l')).toHaveText('38')
   // Reverting from the Log works too
   await a.locator('#tap-minus').click()
-  await a.waitForTimeout(2700) // a new Log line
+  await newLogLine(a) // a new Log line
   await a.locator('#tap-minus').click()
   await expect(myLife(a)).toHaveText('38')
   await a.locator('#hist-open').click()
@@ -81,7 +81,7 @@ test("table on its own: the Log shows reverts and resets, and a reload doesn't r
   await newTable(t)
   const seat = t.locator('#seats .seat').nth(2) // bottom row: faces the table phone's user
   await tapHalf(seat, 'left', 3)
-  await t.waitForTimeout(2700) // a new Log line
+  await newLogLine(t) // a new Log line
   await tapHalf(seat, 'left', 2)
   await expect(seat.locator('.seat-life')).toHaveText('35')
   await t.locator('#t-log').click()
@@ -101,7 +101,7 @@ test("table on its own: the Log shows reverts and resets, and a reload doesn't r
   await t.locator('#hist-sheet .sheet-x').click()
   await t.reload()
   await expect(t.locator('#table')).toBeVisible()
-  await t.waitForTimeout(800)
+  await wait(t, 800)
   await expect(t.locator('#share-sheet')).toBeHidden()
 })
 
@@ -115,7 +115,7 @@ test("a roll shows everywhere even right after one from a phone whose clock runs
   await a.locator('#rng-open').click()
   await a.locator('#rng-dice [data-sides="6"]').click()
   await expect(b.locator('#roll-what')).toHaveText('d6')
-  await b.waitForTimeout(1000)
+  await wait(b, 1000)
   await b.locator('#rng-open').click()
   await b.locator('#rng-dice [data-sides="20"]').click()
   await expect(b.locator('#roll-what')).toHaveText('d20')
@@ -155,6 +155,6 @@ test('a player whose id starts with "L" is a player on the table, not a seat', a
   await p.goto(`/?testroom&uid=Lou7abcdefghijklmnopqr#${code}`)
   await expect(p.locator('#game')).toBeVisible()
   await expect(t.locator('#seats .seat-name', {hasText: 'Lou'})).toBeVisible()
-  await t.waitForTimeout(1500)
+  await wait(t, 1500)
   await expect(t.locator('#seats .seat-name', {hasText: 'Lou'})).toBeVisible()
 })

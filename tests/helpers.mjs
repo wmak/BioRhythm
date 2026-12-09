@@ -1,9 +1,32 @@
-import {expect} from '@playwright/test'
+import {expect, test} from '@playwright/test'
+
+// Test pages (?testroom) run the app's waiting timers, and the test room's own timers and lag,
+// SPEED times faster (DEFAULT_SPEED in testroom.js; a test checks the two match). Waits in the
+// tests are written in real-game milliseconds and scaled here, never below 150 ms, since some
+// wait for real work (a message hop and a redraw) that doesn't speed up.
+export const SPEED = 10
+export const wait = (page, ms) => page.waitForTimeout(Math.max(150, Math.round(ms / SPEED)))
+// Quick taps join one Log line (HIST_GROUP_MS in app/sync.js: 2.5 s, in tests 500 ms at least,
+// because it's compared with real taps). Wait past it so the next change starts a new line.
+export const LOG_GROUP_MS = Math.max(500, 2500 / SPEED)
+export const newLogLine = page => page.waitForTimeout(LOG_GROUP_MS + 200)
+
+// Browser contexts a test makes by hand aren't closed by Playwright. Left open, earlier tests'
+// phones keep their connections to the test server and keep pinging; past Chrome's six
+// connections per server, later tests' messages queue behind them and stall. So the first phone
+// a test makes closes those left by earlier tests in this worker.
+const contexts = [] // {test: testId, context}
+export async function track(context) {
+  const id = test.info().testId
+  for (const o of contexts.splice(0)) if (o.test === id) contexts.push(o); else await o.context.close().catch(() => {})
+  contexts.push({test: id, context})
+  return context
+}
 
 // One "phone": its own browser context (own storage), named, using the local test room
 // init: an extra script run before the page's own (e.g. to set this phone's clock ahead)
 export async function phone(browser, name, {color = '#a7c7f9', width = 390, height = 844, init} = {}) {
-  const context = await browser.newContext({viewport: {width, height}})
+  const context = await track(await browser.newContext({viewport: {width, height}, reducedMotion: 'reduce'}))
   if (init) await context.addInitScript(init)
   await context.addInitScript(([n, c]) => {
     if (!localStorage.getItem('biorhythm:name')) {
@@ -18,15 +41,22 @@ export async function phone(browser, name, {color = '#a7c7f9', width = 390, heig
 
 // The home page opens on the Join tab; Create is the other tab
 export async function openCreate(page) {
-  if (await page.locator('#new-card.collapsed').count()) await page.locator('#new-toggle').click()
+  // The tab only works once app.js has run (it waits for the test room first): swatches are drawn then
+  await expect(page.locator('#swatches .swatch').first()).toBeAttached()
+  await page.evaluate(() => { if (document.querySelector('#new-card.collapsed')) document.querySelector('#new-toggle').click() })
+  await expect(page.locator('#new-card')).not.toHaveClass(/collapsed/)
 }
 
+// Starting a game is setup, not what's under test: press the buttons in the page directly,
+// without Playwright's wait-until-clickable checks on each (several times faster)
 export async function host(page, {life = 20, mode = 'normal', lat = 0} = {}) {
   await page.goto(`/?testroom${lat ? '&lat=' + lat : ''}`)
   await openCreate(page)
-  await page.locator(`#start-life [data-life="${life}"]`).click()
-  await page.locator(`#game-mode [data-mode="${mode === '1v1' ? 1 : 0}"]`).click()
-  await page.locator('#create').click()
+  await page.evaluate(([life, ledger]) => {
+    document.querySelector(`#start-life [data-life="${life}"]`).click()
+    document.querySelector(`#game-mode [data-mode="${ledger ? 1 : 0}"]`).click()
+    document.querySelector('#create').click()
+  }, [life, mode === '1v1'])
   await expect(page.locator('#game')).toBeVisible()
   if (await page.locator('#share-sheet').isVisible()) await page.locator('#share-sheet .sheet-x').click()
   return new URL(page.url()).hash.slice(1)

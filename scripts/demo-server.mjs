@@ -17,7 +17,7 @@ const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.webmanifest': 'application/manifest+json'}
 const RELOAD = `<script>(() => { const es = new EventSource('/__livereload'); es.onmessage = () => location.reload() })()</script>`
 const clients = new Set()
-const bus = new Set() // demo windows talking to each other (player phone <-> table)
+const bus = new Set() // {res, room}: demo windows and test pages talking to each other
 
 createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
@@ -29,11 +29,14 @@ createServer(async (req, res) => {
     return
   }
   // A tiny message bus so the demo's table and player windows stay in step with each other
+  // Each listener hears only its own room (?room=…; the demo's windows give none and hear each
+  // other): with many test pages at once, sending everything to everyone swamped the server.
   if (path === '/__demo/bus') {
     res.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive'})
     res.write('retry: 1000\n\n')
-    bus.add(res)
-    req.on('close', () => bus.delete(res))
+    const client = {res, room: new URL(req.url, 'http://x').searchParams.get('room')}
+    bus.add(client)
+    req.on('close', () => bus.delete(client))
     return
   }
   if (path === '/__demo/msg' && req.method === 'POST') {
@@ -41,7 +44,13 @@ createServer(async (req, res) => {
     if (![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { res.writeHead(403).end(); return }
     let body = ''
     req.on('data', c => { body += c; if (body.length > 200000) req.destroy() })
-    req.on('end', () => { for (const c of bus) c.write(`data: ${body.replace(/\n/g, ' ')}\n\n`); res.writeHead(204).end() })
+    req.on('end', () => {
+      let room = null
+      try { const r = JSON.parse(body).room; if (typeof r === 'string') room = r } catch {}
+      const line = `data: ${body.replace(/\n/g, ' ')}\n\n`
+      for (const c of bus) if (c.room === room) c.res.write(line)
+      res.writeHead(204).end()
+    })
     return
   }
   // The side-by-side demo page lives with the demo scripts, not in the app

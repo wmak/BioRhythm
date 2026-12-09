@@ -3,7 +3,8 @@
 import {$, DEMO, demo, store} from './app/env.js'
 import {cleanCode, lobbyByLink, useSeat} from './app/lobby.js'
 import {myName} from './app/prefs.js'
-import {game, room, roomCode, startGame, switchGame} from './app/sync.js'
+import {game, room, roomCode, startGame, switchGame, rejoin} from './app/sync.js'
+import {takeRelayFromLink} from './app/relay.js'
 import {leaveTable, startTable, tableMode} from './app/table.js'
 import './app/input.js'
 import './app/peers.js'
@@ -16,8 +17,13 @@ import './app/menu.js'
 
 // ---------- Deep link: #CODE joins directly ----------
 export function openFromHash() {
-  const hashCode = cleanCode(location.hash.slice(1))
-  if (hashCode.length !== 4 || hashCode === roomCode) return
+  // An invite link is #CODE, optionally followed by ~ and relay details (see app/relay.js)
+  const [codePart, relayPart] = location.hash.slice(1).split('~')
+  const hashCode = cleanCode(codePart)
+  if (hashCode.length !== 4) return
+  const newRelay = takeRelayFromLink(hashCode, relayPart)
+  if (relayPart) history.replaceState(null, '', '#' + hashCode) // keep the details out of the address bar and history
+  if (hashCode === roomCode) { if (newRelay) rejoin(); return } // same game: just reconnect through the relay
   if (store.get('biorhythm:tableRoom', null) === hashCode && !room) return startTable(hashCode, null)
   // A refresh mid-game goes straight back in, even if no name was typed
   if (!myName && !store.get(`biorhythm:room:${hashCode}`, null)) { lobbyByLink(hashCode); $('name').focus(); return }

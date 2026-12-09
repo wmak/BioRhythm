@@ -122,6 +122,8 @@ load the picture from there.
   [Sentry](https://sentry.io). It sends no player names and no IP-based user,
   and room codes are stripped from everything sent. Local copies, the demo
   (`?demo`) and the automated tests (`?testroom`) send nothing. See `sentry.js`.
+  If an ad blocker stops these reports, the home page shows a small note; the
+  app works the same either way.
 
 ## Develop
 
@@ -145,6 +147,7 @@ found and fixed.
 
 ```sh
 npm install        # once: test runner and vendoring tools
+npx playwright install chromium-headless-shell   # once: the browser the tests use
 npm run demo       # the demo on this Mac (below)
 npm run serve      # or a plain local server: http://localhost:8080
 ```
@@ -161,15 +164,19 @@ npm run serve      # or a plain local server: http://localhost:8080
 ### Test
 
 ```sh
-npm test           # syntax check, then the Playwright suite (about a minute)
+npm test           # syntax check, then the Playwright suite (about 10 seconds)
 npm run check      # syntax check only
 ```
 
-- The tests drive several phones at once in your installed Chrome. They use
+- The tests drive several phones at once in Playwright's Chrome headless shell. They use
   `?testroom`, which swaps the public relays for a local message bus on the
   test server (`testroom.js`). It behaves like Trystero where it matters:
   messages can arrive late or out of order, and a phone that drops off takes
   its published state with it.
+- Test pages run the app's waiting timers (grace periods, retries,
+  animations) 10× faster; touch timings and real games are unaffected. Waits
+  in the tests are written in real-game milliseconds and scaled by `wait()`
+  in `tests/helpers.mjs`.
 - A Claude Code hook (`.claude/settings.json`) runs `npm test` before every
   `git commit`. For commits made by hand, enable the same check with
   `git config core.hooksPath .githooks`.

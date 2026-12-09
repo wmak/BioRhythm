@@ -944,3 +944,18 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* ---------- No connection (offline, or no relay reachable) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
 .status-text.down { color: var(--danger); }
+
+/* ---------- Home page: crash reports blocked (small, out of the way) ---------- */
+.obs-note { font-size: 12px; margin-top: 4px; opacity: .8; }
+.obs-note[hidden] { display: none; }
+
+/* ---------- Reduce motion (a system setting; the automated tests ask for it too) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---------- Invite screen: relay details ---------- */
+.relay-box { display: flex; flex-direction: column; gap: 10px; }
+.relay-box[hidden] { display: none; }
+.relay-box .field input { font-size: 16px; }
+#relay-toggle { align-self: center; }

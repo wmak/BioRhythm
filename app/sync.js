@@ -1,10 +1,11 @@
 // The game itself: joining and leaving a room, my own record and Log, resets, restores,
 // reverts, the shared game state, and staying connected.
 import {getRelaySockets, joinRoom} from '../vendor/trystero.js'
+import {relayInLink, relayServers} from './relay.js'
 import {clamp, validChange, countersOf, applyChange} from '../rules.js'
 import {publishArt} from './art.js'
 import {loadSeen, showFirst, showRoll} from './dice.js'
-import {$, APP_ID, DEFAULT_LIFE, demo, obs, shortCmd, store, testroom, touchRoom} from './env.js'
+import {$, APP_ID, DEFAULT_LIFE, demo, ms, obs, shortCmd, store, testroom, touchRoom} from './env.js'
 import {lobbyByLink} from './lobby.js'
 import {renderHistory} from './log.js'
 import {KNOWN_MAX, PEER_STATES, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
@@ -13,10 +14,19 @@ import {myArt, myColor, myCommanders, myName, setMyName} from './prefs.js'
 import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbox, onAdjustRequest, ops, outbox, outboxKey, pending, ridLog, setRidLog, settled} from './queues.js'
 import {localSnap, locals, logTable, renderTable, saveTable, setTableRevert, startTable, tableEvents, tableGame, tableMode, tableRevert, tableStart} from './table.js'
 
+// Relay servers, if any are set up (see relay.js). ?relay forbids direct connections, for checking
+// that the relay works; without servers it is ignored, since nothing could connect at all.
+function relayOptions(code) {
+  const servers = relayServers(code)
+  if (!servers.length) return {}
+  const only = new URLSearchParams(location.search).has('relay')
+  obs.log('info', 'relay configured', {'relay.servers': servers.length, 'relay.only': only})
+  return {turnConfig: servers, ...(only ? {rtcConfig: {iceTransportPolicy: 'relay'}} : {})}
+}
 export const connect = code => demo
   ? demo.demoJoinRoom({asTable: tableMode, busy: new URLSearchParams(location.search).has('busy')})
   : testroom ? testroom.testJoinRoom({appId: APP_ID}, 'room-' + code)
-  : joinRoom({appId: APP_ID}, 'room-' + code)
+  : joinRoom({appId: APP_ID, ...relayOptions(code)}, 'room-' + code)
 
 // ---------- Game ----------
 export let room = null
@@ -35,7 +45,8 @@ export let wakeLock = null
 export const setRoomCode = code => { roomCode = code }
 export const releaseWake = () => { wakeLock?.release?.(); wakeLock = null }
 
-export const roomUrl = code => `${location.origin}${location.pathname}#${code}`
+// The invite link. It carries the relay details, if any, so everyone who joins uses the same relay
+export const roomUrl = code => `${location.origin}${location.pathname}#${code}${relayInLink(code)}`
 export const myKey = () => `biorhythm:room:${roomCode}`
 
 // Stamps where the newest wins (epochs, mode switches, reverts) are never behind the current
@@ -56,7 +67,7 @@ export function put(st, v) {
 // The shared game state (resets, mode, rolls, picks, the last revert). A phone that has just
 // opened the room hasn't heard it yet, so it waits until it has (or a few seconds pass) before
 // writing any: otherwise its empty default would overwrite everyone's newer state.
-export const GAME_GRACE_MS = 4000
+export const GAME_GRACE_MS = ms(4000)
 export let gameReady = false
 export let readyTimer = null
 export let onGameReady = null
@@ -308,7 +319,7 @@ function watchNetwork() {
   const down = networkDown()
   if (down !== netWasDown) { netWasDown = down; redraw() }
 }
-setInterval(watchNetwork, 3000)
+setInterval(watchNetwork, ms(3000))
 window.addEventListener('online', watchNetwork)
 window.addEventListener('offline', watchNetwork)
 
@@ -379,7 +390,9 @@ export function snapshot() {
   snaps.push({t: Date.now(), s: st})
   if (snaps.length > SNAP_MAX) snaps = snaps.slice(-SNAP_MAX)
 }
-export const HIST_GROUP_MS = 2500
+// Quick taps join one Log line (each within this of the last). It's compared with real taps, so
+// in tests it shrinks only to 500 ms: the gap between two test clicks stays well under that.
+export const HIST_GROUP_MS = Math.max(500, ms(2500))
 export let myHist = []
 export const logMine = e => { myHist.push(e); myHist = myHist.slice(-HIST_MAX) }
 
@@ -413,7 +426,7 @@ export function changeLife(n, {by = me.name, k = 'l', from} = {}) {
   addHistory({t: Date.now(), d: n, af: me.life, by, k, ...(from ? {from} : {})})
   deltaSum += n
   clearTimeout(deltaTimer)
-  deltaTimer = setTimeout(() => { deltaSum = 0; renderMe() }, 1600)
+  deltaTimer = setTimeout(() => { deltaSum = 0; renderMe() }, ms(1600))
   navigator.vibrate?.(8)
   publish()
 }
@@ -436,7 +449,7 @@ export function onPlayerChange(value, ctx) {
     const r = recentDelta.get(ctx.userId) ?? {sum: 0}
     r.sum += value.life - prevLife
     clearTimeout(r.timer)
-    r.timer = setTimeout(() => { recentDelta.delete(ctx.userId); renderOthers() }, 1600)
+    r.timer = setTimeout(() => { recentDelta.delete(ctx.userId); renderOthers() }, ms(1600))
     recentDelta.set(ctx.userId, r)
   }
   redraw()

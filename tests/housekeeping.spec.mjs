@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, openCreate} from './helpers.mjs'
+import {phone, host, openCreate, SPEED} from './helpers.mjs'
 
 // Small things from the bug pass: old games' saved data, "No connection", the table's landscape
 // lock, the reset dialog's wording, and the test server itself.
@@ -69,6 +69,30 @@ test('the reset dialog says how to undo a reset', async ({browser}) => {
   await a.locator('#reset-open').click()
   await expect(a.locator('#reset-sheet .hint')).toHaveText(/in the Log to restore the game/)
   await expect(a.locator('#reset-sheet .hint')).not.toHaveText(/can't be undone/)
+})
+
+test('the home page says so when an ad blocker stops crash reports', async ({browser}) => {
+  // ?sentry turns Sentry on locally; nothing reaches Sentry: its script is blocked here, as a
+  // blocker would, so the SDK never loads
+  const a = await phone(browser, 'Ann')
+  await a.context().route('https://browser.sentry-cdn.com/**', r => r.abort('blockedbyclient'))
+  await a.context().route('https://*.sentry.io/**', r => r.abort('blockedbyclient'))
+  await a.goto('/?sentry')
+  await expect(a.locator('#obs-note')).toBeVisible()
+  await expect(a.locator('#obs-note')).toHaveText(/ad blocker/)
+  // Where Sentry is off (local copies, the demo, tests) there's nothing to block and no note
+  const b = await phone(browser, 'Ben')
+  await b.goto('/')
+  await expect(b.locator('#join')).toBeVisible()
+  await expect(b.locator('#obs-note')).toBeHidden()
+})
+
+test("the tests' wait scaling matches the test pages' timer speed", async ({page}) => {
+  await page.goto('/?testroom')
+  expect(await page.evaluate(async () => (await import('/app/env.js')).SPEED)).toBe(SPEED)
+  // A real game is never sped up
+  await page.goto('/')
+  expect(await page.evaluate(async () => (await import('/app/env.js')).SPEED)).toBe(1)
 })
 
 test('the test server never live-reloads the pages under test', async ({request}) => {

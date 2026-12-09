@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {host, join, myLife, card, tapHalf} from './helpers.mjs'
+import {host, join, myLife, card, tapHalf, wait, track} from './helpers.mjs'
 
 // Hostile and careless input, from the adversarial review. A hostile peer is played by raw messages on the test room's bus (it never runs the app).
 const EVIL = 'evil0001'
@@ -11,7 +11,7 @@ const rid = () => [...Array(16)].map(() => Math.floor(Math.random() * 16).toStri
 
 // Like tests/helpers.mjs phone(), but page errors are collected instead of thrown
 async function phone(browser, name) {
-  const context = await browser.newContext({viewport: {width: 390, height: 844}})
+  const context = await track(await browser.newContext({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'}))
   await context.addInitScript(n => {
     if (!localStorage.getItem('biorhythm:name')) {
       localStorage.setItem('biorhythm:name', JSON.stringify(n))
@@ -28,7 +28,7 @@ async function pair(browser) {
   const code = await host(a)
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible(); await expect(card(b, 'Ann')).toBeVisible()
-  await a.waitForTimeout(1500)
+  await wait(a, 1500)
   return {a, b, code}
 }
 
@@ -37,9 +37,9 @@ test('H1 a game write with an absurd epoch must not freeze other players\' total
   await tapHalf(b.locator('#tap-minus'), 'left', 3)
   await expect(card(a, 'Ben').locator('.l')).toHaveText('17')
   await inject(a, code, {type: 'state', name: 'game', v: {start: 40, epoch: 8e15}, at: Date.now() + 50})
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   await tapHalf(b.locator('#tap-minus'), 'left', 1)
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   await expect.soft(card(a, 'Ben').locator('.l'), 'Ann still sees Ben\'s real total').toHaveText('16')
   await a.locator('#reset-open').click()
   await a.locator('#reset').click()
@@ -50,7 +50,7 @@ test('H2 a forged commander-damage request from a made-up seat must be refused',
   const {a, code} = await pair(browser)
   const to = await uidOf(a), epoch = await epochOf(a, code)
   await inject(a, code, {type: 'req', name: 'adjust', rid: 'x1', to, data: {to, kind: 'cmd', src: 'Lghost', i: 0, d: 21, rid: rid(), epoch}})
-  await a.waitForTimeout(1000)
+  await wait(a, 1000)
   await expect.soft(myLife(a)).toHaveText('20')
   await expect.soft(a.locator('#me')).not.toHaveClass(/dead/)
   await expect.soft(a.locator('#me-cmd'), 'no commander damage from a source with no tile to undo it').toHaveText('')
@@ -72,7 +72,7 @@ test('M1 a roll or pick stamped far in the future must not switch off dice for g
   const epoch = await epochOf(a, code)
   await inject(a, code, {type: 'state', name: 'game', at: Date.now() + 50,
     v: {start: 20, epoch, ledger: false, ledgerAt: epoch, roll: {kind: 'die', sides: 20, result: 20, by: 'x', at: 8e15}}})
-  await a.waitForTimeout(4500) // the forged roll's own overlay is gone by now
+  await wait(a, 4500) // the forged roll's own overlay is gone by now
   await b.locator('#rng-open').click()
   await b.locator('#rng-dice button[data-sides="20"]').click()
   await expect.soft(a.locator('#roll-show'), 'Ann sees Ben\'s real roll').toBeVisible({timeout: 3000})
@@ -86,7 +86,7 @@ test('M2 one peer\'s Log entries must not push everyone else\'s out of the Log',
   const {a, code} = await pair(browser)
   await tapHalf(a.locator('#tap-minus'), 'left', 3)
   await inject(a, code, {type: 'ustate', name: 'hist', v: Array.from({length: 130}, (_, i) => ({t: 8e15 + i, k: 'x', txt: ''}))})
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   await a.locator('#hist-open').click()
   await expect.soft(a.locator('#hist-list .hist-row', {hasText: 'Ann'}).first()).toBeVisible({timeout: 3000})
 })
@@ -95,7 +95,7 @@ test('M3 a peer claiming to be the table must not write Log lines in another pla
   const {a, code} = await pair(browser)
   await inject(a, code, {type: 'ustate', name: 'role', v: 'table'})
   await inject(a, code, {type: 'ustate', name: 'hist', v: [{t: Date.now(), d: -19, af: 1, k: 'l', who: 'Ben', color: '#a7c7f9', by: 'Ben'}]})
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   await a.locator('#hist-open').click()
   await expect.soft(a.locator('#hist-list .hist-row', {hasText: '→ 1'})).toHaveCount(0)
 })
@@ -103,7 +103,7 @@ test('M3 a peer claiming to be the table must not write Log lines in another pla
 test('M4 made-up player records must not fill the screen with ghost players', async ({browser}) => {
   const {a, code} = await pair(browser)
   for (let i = 0; i < 30; i++) await inject(a, code, {type: 'ustate', name: 'player', from: 'ghost' + i, v: {name: 'Ghost ' + i, life: 20, epoch: 1, pad: 'x'.repeat(12000)}})
-  await a.waitForTimeout(1500)
+  await wait(a, 1500)
   expect.soft(await a.locator('#others .other').count(), 'cards on Ann\'s phone').toBeLessThanOrEqual(8)
   expect.soft(await a.evaluate(c => localStorage.getItem('biorhythm:known:' + c).length, code), 'bytes remembered about other players').toBeLessThan(50000)
 })
@@ -113,14 +113,14 @@ test('L1 a malformed pick (ids not a list) must not throw inside the game handle
   const epoch = await epochOf(a, code), id = await uidOf(a)
   await inject(a, code, {type: 'state', name: 'game', at: Date.now() + 50,
     v: {start: 20, epoch, ledger: false, ledgerAt: epoch, first: {id, ids: 'zz', name: 'x', at: Date.now()}}})
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   expect.soft(a.errors).toEqual([])
 })
 
 test('L2 odd values in a peer\'s record are shown sanely', async ({browser}) => {
   const {a, code} = await pair(browser)
   await inject(a, code, {type: 'ustate', name: 'player', v: {name: '‮​\n😀' + 'W'.repeat(60), life: 1e308, poison: 1e308, epoch: await epochOf(a, code), stale: 'restore'}})
-  await a.waitForTimeout(800)
+  await wait(a, 800)
   const evil = a.locator(`#others .other[data-id="${EVIL}"]`)
   await expect.soft(evil.locator('.l'), 'life is a plain number of sensible size').toHaveText(/^-?\d{1,4}$/)
   await expect.soft(evil.locator('.pz')).toHaveText(/^☠\d{1,2}$/)
@@ -132,7 +132,7 @@ test('M5 a peer can only change my life so fast', async ({browser}) => {
   const to = await uidOf(a), epoch = await epochOf(a, code)
   await Promise.all(Array.from({length: 80}, () =>
     inject(a, code, {type: 'req', name: 'adjust', rid: rid(), to, data: {to, d: -1, rid: rid(), epoch}})))
-  await a.waitForTimeout(1500)
+  await wait(a, 1500)
   const life = Number(await myLife(a).textContent())
   expect.soft(life, 'some changes go through').toBeLessThan(20)
   expect.soft(life, 'but not all 80 at once').toBeGreaterThan(-60)

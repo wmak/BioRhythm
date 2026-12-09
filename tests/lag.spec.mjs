@@ -1,8 +1,11 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, wait, SPEED} from './helpers.mjs'
 
-// Watch a number on screen for a while and return every value it showed
+// Watch a number on screen for a while and return every value it showed. ms is in real-game
+// time, scaled like every other wait (lag is scaled too), but never under 1.5 s: the taps
+// themselves are real clicks.
 async function watch(page, selector, ms) {
+  ms = Math.max(1500, Math.round(ms / SPEED))
   return page.evaluate(([sel, ms]) => new Promise(done => {
     const seen = []
     const t = setInterval(() => seen.push(Number(document.querySelector(sel)?.textContent)), 20)
@@ -57,7 +60,7 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   const code = await host(a)
   await join(b, code, {lat: 2000})
   await expect(card(a, 'Ben')).toBeVisible({timeout: 15000})
-  await a.waitForTimeout(3000)
+  await wait(a, 3000)
   await a.locator('#dealt-toggle').click()
   const chip = a.locator('#dealt-grid .cmd-chip').first()
   await tapHalf(chip, 'right', 2)
@@ -70,7 +73,7 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   for (let i = 0; i < 10; i++) {
     await expect(chip.locator('.cmd-chip-val')).toHaveText('2')
     await expect(card(a, 'Ben').locator('.l')).toHaveText('18')
-    await a.waitForTimeout(400)
+    await wait(a, 400)
   }
 })
 
@@ -81,7 +84,7 @@ test('poison set from the table on a sleeping player shows at once, queued, and 
   const annSeat = t.locator('#seats .seat', {has: t.locator('.seat-name', {hasText: 'Ann'})})
   await expect(annSeat).toBeVisible()
   await a.evaluate(() => { window.__offline = true })
-  await t.waitForTimeout(3000)
+  await wait(t, 3000)
   await annSeat.locator('.seat-more').click()
   await t.locator('#seat-poison-start').click()
   await expect(t.locator('#seat-poison-v')).toHaveText('1', {timeout: 500})
