@@ -1,0 +1,843 @@
+:root {
+  --bg: #000;
+  --panel: #000;
+  --line: #262626;
+  --text: #f3f0fa;
+  --muted: #9a93ad;
+  --accent: #f5b942;
+  --danger: #ef5b5b;
+  --me: #f5b942;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+button, input { font: inherit; color: inherit; }
+
+button {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 14px 18px;
+  min-height: 52px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button.primary { background: var(--accent); color: #1a1408; border-color: transparent; font-weight: 700; }
+button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+
+.screen { min-height: 100dvh; }
+[hidden] { display: none !important; }
+
+/* ---------- Lobby ---------- */
+#lobby {
+  max-width: 440px;
+  margin: 0 auto;
+  padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.brand { font-size: 48px; margin: 8px 0 0; letter-spacing: -2px; color: var(--accent); }
+.tag { margin: -8px 0 4px; color: var(--muted); }
+
+.field { display: flex; flex-direction: column; gap: 8px; }
+.field > span { color: var(--muted); font-size: 14px; }
+.field input, .code-input {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  font-size: 20px;
+  width: 100%;
+}
+.code-input { text-align: center; letter-spacing: 12px; font-size: 32px; font-weight: 800; text-transform: uppercase; }
+
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.swatch {
+  width: 44px; height: 44px; min-height: 0; padding: 0;
+  border-radius: 50%; border: 3px solid transparent;
+}
+.swatch.on { border-color: var(--text); }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.card h2 { margin: 0; font-size: 18px; }
+.hint { color: var(--muted); font-size: 14px; margin: 0; text-align: center; }
+#share-url { word-break: break-all; }
+
+.seg { display: flex; gap: 8px; }
+.seg button { flex: 1; font-size: 20px; font-weight: 700; }
+.seg button.on { border-color: var(--accent); color: var(--accent); }
+
+/* ---------- Game ---------- */
+#game {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.chip {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 6px 14px; border-radius: 999px;
+  font-weight: 800; letter-spacing: 3px;
+}
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.dot.live { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+.status-text { flex: 1; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { min-height: 40px; padding: 4px 14px; font-size: 22px; line-height: 1; border-radius: 999px; }
+
+.others {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+.other {
+  position: relative;
+  background: var(--panel);
+  border-radius: 18px;
+  border-left: 6px solid var(--c, var(--muted));
+  padding: 8px 14px 10px;
+  overflow: hidden;
+  cursor: pointer;
+  /* Same layout for every card: name on top, life under it, commander damage last */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name delta" "life life" "cmd cmd";
+  align-items: baseline;
+  transition: opacity .3s;
+}
+.other.offline { opacity: .4; }
+.other .n { grid-area: name; position: relative; font-size: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.other .l { grid-area: life; position: relative; line-height: 1; font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.other .d { grid-area: delta; position: relative; font-size: 14px; font-weight: 700; }
+.other.dead .l { color: var(--danger); }
+.empty { color: var(--muted); text-align: center; padding: 14px; font-size: 15px; grid-column: 1 / -1; border: 1px dashed var(--line); border-radius: 18px; }
+
+.me {
+  position: relative;
+  flex: 1;
+  margin: 0 12px 12px;
+  border-radius: 28px;
+  background: radial-gradient(120% 90% at 50% 40%, color-mix(in srgb, var(--me) 38%, var(--panel)), var(--panel));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.me-name { font-size: 20px; font-weight: 600; opacity: .85; z-index: 1; pointer-events: none; }
+.me-life {
+  font-size: min(40vw, 30vh);
+  line-height: .95;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  z-index: 1;
+  pointer-events: none;
+}
+.me.dead .me-life { color: var(--danger); }
+.me-delta { height: 32px; font-size: 26px; font-weight: 800; z-index: 1; pointer-events: none; }
+.pos { color: #4ade80; }
+.neg { color: var(--danger); }
+
+.tap {
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 50%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  font-size: 48px;
+  font-weight: 300;
+  color: rgba(255,255,255,.35);
+  padding: 0 22px;
+}
+.tap.minus { left: 0; justify-content: flex-start; }
+.tap.plus { right: 0; justify-content: flex-end; }
+.tap:active { background: rgba(255,255,255,.06); }
+
+/* ---------- Sheets ---------- */
+.sheet {
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 22px;
+  width: min(92vw, 380px);
+}
+.sheet::backdrop { background: rgba(0,0,0,.6); }
+.sheet[open] { display: flex; flex-direction: column; gap: 12px; }
+.sheet h2 { margin: 0; }
+.qr { background: #fff; border-radius: 16px; padding: 12px; display: flex; justify-content: center; }
+.qr svg { width: 100%; height: auto; max-width: 280px; }
+.big-code { text-align: center; font-size: 44px; font-weight: 900; letter-spacing: 12px; color: var(--accent); }
+.row { display: flex; gap: 10px; }
+.row button { flex: 1; }
+
+/* ---------- Commander damage ---------- */
+.other .cmd { grid-area: cmd; position: relative; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.other .cmd.lethal, .cmd-row.lethal .cmd-val { color: var(--danger); font-weight: 800; }
+.me-cmd { position: absolute; bottom: 16px; left: 0; right: 0; text-align: center; color: var(--danger); font-weight: 700; z-index: 1; pointer-events: none; }
+.cmd-rows { display: flex; flex-direction: column; gap: 10px; }
+.cmd-row { display: grid; grid-template-columns: 1fr 64px 72px 64px; align-items: center; gap: 8px; }
+.cmd-row .cmd-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-row .cmd-val { text-align: center; font-size: 36px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.cmd-row button { font-size: 26px; padding: 0; }
+
+/* ---------- Look / commander art ---------- */
+.look-btn { display: flex; align-items: center; gap: 12px; text-align: left; }
+.look-preview { width: 36px; height: 36px; border-radius: 10px; background: var(--c, var(--accent)) center / cover; flex: none; }
+.swatch.custom { position: relative; overflow: hidden; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+.swatch.custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.field small { color: var(--muted); font-weight: 400; }
+.art-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.art-slot { display: flex; flex-direction: column; gap: 6px; }
+.art-pick {
+  aspect-ratio: 4 / 3; min-height: 0; padding: 0; border-style: dashed;
+  background: var(--bg) center / cover no-repeat; color: var(--muted); font-size: 14px;
+}
+.art-pick.has { border-style: solid; color: transparent; }
+.art-slot .art-remove { min-height: 36px; padding: 4px; font-size: 13px; }
+
+.me-art, .other-art {
+  position: absolute; inset: 0; display: flex; pointer-events: none;
+}
+.me-art > div, .other-art > div { flex: 1; background: center / cover no-repeat; }
+.me-art::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--me) 35%, rgba(0,0,0,.55)), rgba(0,0,0,.55) 45%, color-mix(in srgb, var(--me) 30%, rgba(0,0,0,.7)));
+}
+.other-art { border-radius: inherit; overflow: hidden; opacity: .35; }
+.me-name, .me-life, .me-delta, .me-cmd { text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+button.danger-solid { background: var(--danger); color: #fff; border-color: transparent; font-weight: 700; }
+
+/* ---------- Tap opponents, commander box, history ---------- */
+.text-btn { font-size: 14px; font-weight: 700; padding: 4px 12px; }
+.other { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.other:active { filter: brightness(1.15); }
+.other .tap-hint {
+  grid-area: life; justify-self: end; align-self: center; position: relative;
+  color: rgba(255,255,255,.25); font-size: 22px; white-space: pre; pointer-events: none;
+}
+.me-cmdbox {
+  position: relative; z-index: 2;
+  margin-top: 14px; padding: 10px 12px; max-width: 92%;
+  background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); border-radius: 16px;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  backdrop-filter: blur(6px);
+}
+.cmdbox-title { width: 100%; text-align: center; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.cmd-chip {
+  min-height: 44px; padding: 6px 12px; border-radius: 12px;
+  border: 0; border-left: 4px solid var(--c, var(--muted)); background: rgba(255,255,255,.08);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.15;
+}
+.cmd-chip-name { font-size: 12px; color: var(--muted); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-chip-val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cmd-chip.lethal .cmd-chip-val { color: var(--danger); }
+.hist-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.hist-row { border-left: 4px solid var(--c); padding: 6px 10px; background: rgba(255,255,255,.04); border-radius: 8px; }
+.hist-main { font-size: 17px; }
+.hist-main b { font-variant-numeric: tabular-nums; }
+.hist-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.other .away { grid-area: cmd; position: relative; font-size: 12px; color: var(--muted); }
+
+/* ---------- OLED: keep the screen pure black; player colour is only an accent ---------- */
+button.primary { background: #000; color: var(--accent); border: 1.5px solid var(--accent); }
+button.danger-solid { background: #000; color: var(--danger); border: 1.5px solid var(--danger); }
+.me {
+  background: #000;
+  border: 2px solid color-mix(in srgb, var(--me) 70%, #000);
+}
+.me-name { color: var(--me); opacity: 1; }
+.me-art { opacity: .45; }
+.me-art::after { background: linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.85) 45%, rgba(0,0,0,.95)); }
+.other { background: #000; border: 1px solid var(--line); border-left: 4px solid var(--c, var(--muted)); }
+.other .n { color: var(--c, var(--muted)); }
+.other-art { opacity: .2; }
+.tap:active { background: rgba(255,255,255,.04); }
+.me-cmdbox { background: #000; border-color: var(--line); backdrop-filter: none; }
+.cmd-chip { background: #000; border: 1px solid var(--line); border-left: 4px solid var(--c, var(--muted)); }
+.hist-row { background: #000; border: 1px solid #161616; border-left: 4px solid var(--c); }
+.sheet::backdrop { background: rgba(0,0,0,.85); }
+.dot.live { box-shadow: none; }
+.me-name, .me-life, .me-delta, .me-cmd { text-shadow: none; }
+/* Commander art at full brightness; a shadow keeps text readable on top of it */
+.me-art { opacity: 1; }
+.me-art::after { background: none; }
+.other-art { opacity: 1; }
+.me-name, .me-life, .me-delta, .me-cmd, .other .n, .other .l, .other .d, .other .away { text-shadow: 0 1px 3px #000, 0 0 12px #000; }
+/* Asleep players: keep their commander art bright; only the text dims */
+.other.offline { opacity: 1; }
+.other.offline .n, .other.offline .l { opacity: .5; }
+
+/* ---------- 4-player table ---------- */
+.others { padding: 0 8px 6px; }
+.me { margin: 0 8px 8px; }
+/* Commander box: one compact chip per opponent, all on one line for 3 opponents */
+.me-cmdbox { flex-wrap: wrap; gap: 6px; width: 92%; padding: 8px; margin-top: 10px; max-width: 96%; }
+.cmd-chip { flex: 1 1 0; min-width: 0; padding: 5px 8px; }
+.cmd-chip-name { max-width: 100%; }
+.other:has(.away) .tap-hint { display: none; }
+
+/* ---------- 4-player layout: 3 opponents in one row ---------- */
+.others { grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+.others.compact { gap: 6px; }
+.others.compact .other { padding: 6px 8px 8px 10px; border-radius: 14px; }
+.others.compact .other .n { font-size: 13px; }
+.others.compact .other .l { font-size: 38px; justify-self: center; padding: 2px 0; }
+.others.compact .other .tap-hint { display: none; }
+.others.compact .other::before, .others.compact .other::after {
+  position: absolute; bottom: 6px; font-size: 16px; color: rgba(255,255,255,.28); pointer-events: none;
+}
+.others.compact .other::before { content: "−"; left: 8px; }
+.others.compact .other::after { content: "+"; right: 8px; }
+.others.compact .other .away { font-size: 11px; justify-self: center; }
+.others.compact .other .d { font-size: 12px; }
+.peer-count { letter-spacing: 0; color: var(--muted); font-weight: 700; }
+
+
+/* ---------- Table display ---------- */
+#table { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); user-select: none; -webkit-user-select: none; }
+#table .bar .chip { flex: none; }
+.arrange-hint { margin: 0 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.seats {
+  flex: 1; min-height: 0; display: grid; gap: 8px; padding: 0 8px 8px;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr));
+}
+.seat {
+  position: relative; overflow: hidden; border-radius: 18px; background: #000;
+  border: 1.5px solid color-mix(in srgb, var(--c, #333) 70%, #000);
+}
+.seat.empty { border-style: dashed; border-color: var(--line); }
+.seats.arranging .seat { cursor: pointer; }
+.seat.picked { outline: 3px solid var(--accent); outline-offset: -3px; }
+.seat-inner {
+  position: absolute; top: 50%; left: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+.seat-inner > :not(.other-art) { position: relative; }
+.seat-name { color: var(--c); font-weight: 700; font-size: calc(var(--fit, 160px) * .11); text-shadow: 0 1px 3px #000, 0 0 12px #000; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-life { font-weight: 900; font-variant-numeric: tabular-nums; line-height: .95; letter-spacing: -0.03em; font-size: calc(var(--fit, 160px) * .5); text-shadow: 0 1px 3px #000, 0 0 16px #000; }
+.seat-life.dead { color: var(--danger); }
+.seat-cmd { font-size: calc(var(--fit, 160px) * .075); color: var(--muted); text-shadow: 0 1px 3px #000; text-align: center; max-width: 92%; }
+.seat-cmd.lethal { color: var(--danger); font-weight: 800; }
+.seat-away { font-size: 12px; color: var(--muted); }
+.seat .other-art { position: absolute; inset: 0; display: flex; opacity: 1; }
+.seat-empty { color: var(--muted); font-size: 14px; }
+.seat-rot {
+  position: absolute; right: 8px; bottom: 8px; z-index: 3;
+  min-height: 44px; width: 44px; padding: 0; border-radius: 50%; font-size: 22px;
+  background: #000; border: 1.5px solid var(--accent); color: var(--accent);
+}
+/* Table header has more buttons than the game header: keep it on one line on small phones */
+#table .bar { gap: 6px; padding: 8px; }
+#table .bar .chip { padding: 6px 10px; letter-spacing: 2px; }
+#table .bar .icon-btn { padding: 4px 10px; min-height: 38px; }
+#table .bar .text-btn { font-size: 13px; padding: 4px 9px; }
+#table .bar .status-text { flex: 1; min-width: 0; }
+
+/* ---------- Breaks ---------- */
+.me-break {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(0,0,0,.88); text-align: center; padding: 24px;
+}
+.me-break-title { font-size: 28px; font-weight: 800; }
+.me-break-sub { color: var(--muted); font-size: 15px; }
+.me-break.called .me-break-sub { color: var(--accent); font-weight: 700; font-size: 18px; animation: brk-pulse 1s ease-in-out infinite alternate; }
+@keyframes brk-pulse { from { opacity: 1; } to { opacity: .45; } }
+.me-break button { min-width: 180px; }
+.other .callback {
+  grid-area: cmd; position: relative; z-index: 2; justify-self: stretch;
+  min-height: 32px; padding: 2px 6px; margin-top: 4px; font-size: 12px; font-weight: 700;
+  border-radius: 10px; background: #000; border: 1px solid var(--accent); color: var(--accent);
+}
+.other .callback:disabled { border-color: var(--line); color: var(--muted); }
+.other.on-break .l { opacity: .5; }
+.others.compact .other.on-break::before, .others.compact .other.on-break::after { content: none; }
+
+/* ---------- Sheets: full screen, pure black, big type (style B) ---------- */
+.sheet {
+  width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; inset: 0;
+  border: 0; border-radius: 0; background: #000;
+  padding: calc(18px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.sheet[open] { display: flex; flex-direction: column; gap: 12px; animation: sheet-in .18s ease-out; }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.sheet::backdrop { background: #000; }
+.sheet > h2:first-of-type { font-size: 30px; font-weight: 800; margin: 2px 56px 8px 0; letter-spacing: -0.5px; }
+.sheet h2 { font-size: 22px; }
+.sheet-x {
+  position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 16px;
+  width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%;
+  border: 1px solid #333; background: #000; font-size: 18px; z-index: 2;
+}
+/* The ✕ replaces these */
+#close-menu, #close-cmd, #close-look, #close-hist, #close-share { display: none; }
+.sheet-label { font-size: 13px; color: var(--muted); margin: 10px 0 -2px; }
+.sheet .seg button { min-height: 50px; border-radius: 14px; font-size: 18px; }
+.sheet button.big {
+  display: block; width: 100%; text-align: left; min-height: 0; padding: 12px 0;
+  border: 0; background: none; border-radius: 0; font-size: 26px; font-weight: 800; color: var(--text);
+}
+.sheet button.big small { display: block; font-size: 14px; color: var(--muted); font-weight: 400; margin-top: 3px; }
+.sheet button.big.danger { color: var(--danger); }
+.sheet button.big:active { opacity: .6; }
+.sheet .hint { font-size: 15px; text-align: left; margin: 0; }
+.sheet .hist-list { max-height: none; flex: 1; }
+.sheet .qr { max-width: 340px; width: 100%; margin: 0 auto; }
+.sheet .row button { min-height: 54px; font-size: 18px; }
+
+.me-head { display: contents; }
+
+/* ---------- Opponent cards: centred, outlined in the player's colour ---------- */
+.others .other, .others.compact .other {
+  border: 1.5px solid color-mix(in srgb, var(--c, #555) 65%, #000); border-radius: 20px;
+  grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "life" "cmd";
+  justify-items: center; text-align: center; padding: 8px 6px 10px;
+}
+.others .other .n { justify-self: center; font-weight: 700; max-width: 100%; }
+.others .other .l, .others .other .away { justify-self: center; }
+.others .other .d { position: absolute; top: 6px; right: 10px; }
+.others .other .tap-hint { display: none; }
+.others .other::before, .others .other::after, .others.compact .other::before, .others.compact .other::after {
+  position: absolute; bottom: 50%; transform: translateY(50%); font-size: 16px; color: rgba(255,255,255,.28); pointer-events: none;
+}
+.others .other::before, .others.compact .other::before { content: "−"; left: 10px; }
+.others .other::after, .others.compact .other::after { content: "+"; right: 10px; }
+.others .other.offline { border-color: color-mix(in srgb, var(--c, #555) 30%, #000); }
+
+/* ---------- 1v1 ledger: both totals on top, both players' changes underneath ---------- */
+#game.duel-on .others, #game.duel-on .me { display: none; }
+.duel {
+  position: relative; flex: 1; min-height: 0; margin: 0 8px 8px;
+  display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 24px; overflow: hidden;
+}
+.duel-head { display: grid; grid-template-columns: 1fr 1fr; flex: none; border-bottom: 1px solid var(--line); }
+.duel-col { display: flex; flex-direction: column; align-items: center; padding: 12px 8px 10px; gap: 2px; }
+.duel-col + .duel-col { border-left: 1px solid var(--line); }
+.duel-name { color: var(--c); font-weight: 700; font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duel-col.empty .duel-name { color: var(--muted); font-weight: 500; font-size: 14px; }
+.duel-life { font-size: min(22vw, 15vh); line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+.duel-col.dead .duel-life { color: var(--danger); }
+.duel-btns { display: flex; gap: 8px; width: 100%; margin-top: 6px; }
+.duel-btns button {
+  flex: 1; min-height: 52px; font-size: 28px; font-weight: 300; padding: 0; border-radius: 14px;
+  background: #000; border: 1px solid color-mix(in srgb, var(--c, #555) 55%, #000);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.duel-col.empty .duel-btns { visibility: hidden; }
+.duel-slot { flex: none; display: flex; justify-content: center; }
+.duel-slot .me-cmdbox { margin: 8px 0 0; }
+.duel-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 12px; }
+.duel-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #141414; }
+.duel-row.latest { background: rgba(255,255,255,.035); border-radius: 10px; }
+.duel-row.reset { display: block; text-align: center; color: var(--muted); font-size: 13px; font-weight: 700; padding: 12px 0; }
+.duel-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.duel-cell { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 10px; min-height: 26px; }
+.duel-d { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.duel-af { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.duel-note { width: 100%; text-align: center; font-size: 11px; color: var(--muted); }
+
+/* ---------- Poison + commander tax ---------- */
+.me-counters {
+  position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  margin-top: 10px; max-width: 96%;
+}
+.ctr {
+  display: flex; align-items: center; gap: 2px; padding: 3px;
+  background: #000; border: 1px solid var(--line); border-radius: 14px;
+}
+.ctr button {
+  min-height: 40px; min-width: 40px; padding: 0 6px; border: 0; border-radius: 10px;
+  background: transparent; font-size: 18px; font-weight: 700; touch-action: manipulation;
+}
+.ctr button:active { background: rgba(255,255,255,.08); }
+.ctr button:disabled { opacity: .3; }
+.ctr-v { font-size: 13px; color: var(--muted); white-space: nowrap; padding: 0 4px; }
+.ctr-v b { font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; }
+.ctr.poison.lethal { border-color: var(--danger); }
+.ctr.poison.lethal b { color: var(--danger); }
+.ctr.tax button:last-child { color: var(--accent); font-size: 15px; }
+.others .other .pz { position: absolute; top: 6px; left: 10px; font-size: 12px; font-weight: 700; color: #a3e635; }
+.others .other .pz.lethal { color: var(--danger); }
+.duel-slot { flex-direction: column; align-items: center; }
+.duel-slot .me-counters { margin: 8px 0 0; }
+
+/* ---------- Random first player ---------- */
+.first-pick {
+  position: fixed; inset: 0; z-index: 100; background: #000;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  text-align: center; padding: 24px;
+}
+.first-q { color: var(--muted); font-size: 18px; letter-spacing: .04em; }
+.first-name { font-size: min(18vw, 96px); font-weight: 900; line-height: 1.05; max-width: 100%; overflow-wrap: anywhere; }
+.first-sub { font-size: 24px; font-weight: 700; color: var(--muted); min-height: 1.3em; }
+.first-pick.done .first-name { animation: first-pop .35s ease-out; }
+@keyframes first-pop { from { transform: scale(.7); opacity: .3; } to { transform: none; opacity: 1; } }
+/* 1v1 isn't a commander game: no commander damage or commander tax (poison stays) */
+#game.mode-1v1 .me-cmdbox, #game.mode-1v1 .ctr.tax { display: none !important; }
+
+/* ---------- Commander damage chips: tap left −1, right +1, hold ±5 ---------- */
+.me-cmdbox .cmd-chip {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 52px; min-width: 0; flex: 1 1 0; padding: 5px 22px;
+  border: 1px solid var(--line); border-left: 4px solid var(--c, var(--muted)); border-radius: 12px; background: #000;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: pointer;
+}
+.me-cmdbox .cmd-chip:active { background: rgba(255,255,255,.05); }
+.me-cmdbox .cmd-chip-name { max-width: 100%; font-size: 12px; text-align: center; }
+.me-cmdbox .cmd-chip-val { font-size: 22px; }
+.cmd-chip-h { position: absolute; top: 50%; transform: translateY(-50%); font-size: 16px; color: rgba(255,255,255,.3); pointer-events: none; }
+.cmd-chip-h.minus { left: 7px; }
+.cmd-chip-h.plus { right: 7px; }
+
+/* ---------- Fixes: ✕ always reachable, revert ---------- */
+.sheet-x { position: fixed; }
+.hist-row.tappable, .duel-row { cursor: pointer; }
+.hist-row.tappable:active, .duel-row:not(.reset):active { background: rgba(255,255,255,.08); }
+.hist-row.undone, .duel-row.undone { opacity: .35; }
+.hist-row.undone .hist-main { text-decoration: line-through; }
+
+/* ---------- Opponent cards: same size and rows whatever they show ---------- */
+.others .other, .others.compact .other {
+  grid-template-rows: 18px auto 22px; align-content: center; min-height: 96px; padding: 6px 8px 6px;
+}
+.others .other .st {
+  grid-area: cmd; position: relative; justify-self: stretch; text-align: center;
+  height: 22px; line-height: 22px; font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.others .other .st .pz { color: #a3e635; font-weight: 800; }
+.others .other .st .pz.lethal { color: var(--danger); }
+.others .other .st .callback {
+  display: inline; min-height: 0; height: 22px; padding: 0 8px; margin: 0; vertical-align: top;
+  font-size: 12px; line-height: 20px; border-radius: 8px;
+}
+.others .other .pz:not(.st .pz), .others .other .away { display: none; }
+.others .other .l { line-height: 1; }
+
+/* ---------- Commander damage: lined up with the opponent cards ---------- */
+.me-cmdbox {
+  display: grid !important; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  gap: 6px; width: calc(100% - 16px); max-width: none; padding: 8px;
+}
+.me-cmdbox[hidden] { display: none !important; }
+.me-cmdbox .cmdbox-title { grid-column: 1 / -1; }
+.cmd-cell {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  border: 1px solid var(--line); border-top: 3px solid var(--c, var(--muted)); border-radius: 12px; padding: 4px 4px 5px;
+}
+.cmd-cell-name { font-size: 12px; color: var(--c); font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-cmdbox .cmd-cell .cmd-chip {
+  flex: 1 1 auto; min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: rgba(255,255,255,.04);
+}
+.me-cmdbox .cmd-cell .cmd-chip-val { font-size: 20px; white-space: nowrap; }
+/* Table header fits 360px phones with 🎲 added */
+#table .bar { gap: 4px; padding: 8px 6px; }
+#table .bar .chip { padding: 6px 8px; letter-spacing: 1px; gap: 6px; }
+#table .bar .icon-btn { padding: 4px 8px; }
+#table .bar .text-btn { padding: 4px 7px; font-size: 12px; }
+#table .bar .status-text:empty { display: none; }
+#table .bar #t-share { margin-right: auto; }
+
+/* ---------- Table as a life counter ---------- */
+.seats .seat { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.seat-h { position: absolute !important; top: 50%; transform: translateY(-50%); font-size: calc(var(--fit, 160px) * .14); color: rgba(255,255,255,.25); pointer-events: none; }
+.seat-h.minus { left: 4%; }
+.seat-h.plus { right: 4%; }
+.seat-rename {
+  position: absolute; left: 8px; bottom: 8px; z-index: 3;
+  min-height: 44px; width: 44px; padding: 0; border-radius: 50%; font-size: 18px;
+  background: #000; border: 1.5px solid var(--line); color: var(--text);
+}
+.seat-count { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 6px; color: var(--text); font-size: 15px; }
+.seat-count button { min-height: 40px; width: 44px; padding: 0; font-size: 22px; border-radius: 12px; }
+
+/* ---------- My life panel holds only the life; everything else sits in its own card ---------- */
+#game .me { flex: 1 1 auto; min-height: 0; }
+.me-extra {
+  flex: none; margin: 0 8px 8px; padding: 8px;
+  border: 1px solid var(--line); border-radius: 20px; background: #000;
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+}
+.me-extra .me-cmdbox { width: 100%; margin: 0; padding: 0; border: 0; background: none; }
+.me-extra .me-counters { margin: 0; max-width: none; justify-content: stretch; gap: 8px; }
+.me-extra .me-counters .ctr { flex: 1 1 0; justify-content: space-between; }
+#game.duel-on .me-extra { display: none; }
+.me-extra:not(:has(.me-cmdbox:not([hidden]))):has(.me-counters:empty) { display: none; }
+#game .me-life { font-size: min(36vw, 22vh); }
+/* Commander damage columns use the same outline as the opponent cards above them */
+.cmd-cell {
+  border: 1.5px solid color-mix(in srgb, var(--c, #555) 65%, #000); border-radius: 20px; padding: 6px 6px 7px;
+}
+.cmd-cell .cmd-chip { border-radius: 12px; }
+
+
+/* ---------- Card under my life: fold it down to one line ---------- */
+.extra-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  min-height: 36px; padding: 0 6px; border: 0; background: none; border-radius: 10px;
+  color: var(--muted); font-size: 13px; text-align: left;
+}
+.extra-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-extra.collapsed .extra-summary { color: var(--text); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.extra-toggle .chev { font-size: 16px; transition: transform .15s; }
+.me-extra.collapsed .chev { transform: rotate(180deg); }
+.me-extra.collapsed > :not(.extra-toggle) { display: none !important; }
+.me-extra.collapsed { padding: 4px 8px; }
+.me-extra .cmdbox-title { display: none; }
+.me-extra.collapsed.danger { border-color: var(--danger); }
+.me-extra.collapsed.danger .extra-summary { color: var(--danger); }
+#game:has(.me-extra.collapsed) .me-life { font-size: min(42vw, 30vh); }
+
+/* ---------- Table phone lying on its side (default) ---------- */
+@media (orientation: portrait) {
+  #table.landscape {
+    position: fixed; top: 0; left: 0; width: 100dvh; height: 100vw; min-height: 0; max-height: 100vw;
+    transform-origin: top left; transform: rotate(90deg) translateY(-100%);
+  }
+}
+#table .seat-count .text-btn { width: auto; padding: 0 12px; font-size: 13px; }
+#table.landscape .bar { padding: 4px 8px; min-height: 0; }
+#table.landscape .bar .chip, #table.landscape .bar .icon-btn { min-height: 32px; }
+#table.landscape .seats { gap: 6px; padding: 0 6px 6px; }
+
+/* ---------- Table: per-seat counters panel ---------- */
+.seat-more {
+  position: relative !important; margin-top: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px;
+  background: #000; border: 1px solid color-mix(in srgb, var(--c, #555) 60%, #000); color: var(--muted);
+  font-size: 15px; z-index: 2;
+}
+.seat-overlay { position: fixed; inset: 0; z-index: 60; background: #000; }
+.seat-panel {
+  position: absolute; left: 50%; top: 50%; padding: 16px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; justify-content: center;
+}
+.seat-panel-top { display: flex; align-items: center; justify-content: space-between; }
+.seat-panel-name { font-size: 26px; font-weight: 800; }
+.seat-panel .sheet-x { position: static; }
+.seat-panel-cmd { width: 100%; margin: 0; padding: 0; border: 0; }
+.seat-panel-ctrs { margin: 0; max-width: none; }
+.seat-panel-ctrs .ctr { flex: 1 1 0; justify-content: space-between; }
+.seat-panel .sheet-label { margin: 0; }
+
+/* ---------- Pastel palette: soften the shared colours to sit with the pastels ---------- */
+:root { --accent: #f6cf7a; --danger: #f28b8b; --pos: #8fe0a3; }
+.pos { color: var(--pos); }
+.dot.live { background: var(--pos); box-shadow: none; }
+.others .other .st .pz, .others .other .pz { color: #c5e88f; }
+
+/* ---------- Squarer buttons (one knob to tune) ---------- */
+:root { --btn-radius: 8px; --btn-radius-sm: 6px; --card-radius: 14px; }
+button, .chip, .icon-btn, .seg button, .callback, .seat-rot, .seat-rename, .seat-more, .sheet-x,
+.cmd-chip, .ctr, .ctr button, .duel-btns button, .extra-toggle, .swatch.custom { border-radius: var(--btn-radius) !important; }
+.ctr button, .cmd-chip-h, .others .other .st .callback, .seat-count button { border-radius: var(--btn-radius-sm) !important; }
+.swatch:not(.custom) { border-radius: 50% !important; } /* colour swatches stay round, like the status dot */
+/* Cards and panels come down a little so they sit with the squarer buttons */
+.others .other, .others.compact .other, .me, .me-extra, .cmd-cell, .seat, .duel, .card, .me-cmdbox { border-radius: var(--card-radius) !important; }
+.me-extra .me-cmdbox { border-radius: 0 !important; }
+
+/* ---------- Random first player: highlight runs across the players, lands on one ---------- */
+.first-pick { display: none !important; }
+#t-first .die { display: block; }
+.first-hi { outline: 2px solid var(--c, var(--me, var(--accent))); outline-offset: -2px; transition: outline-color .05s; }
+#me.first-hi, #me.first-win { --c: var(--me); }
+.first-win {
+  outline: 3px solid var(--c, var(--accent)); outline-offset: -3px;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--c, var(--accent)) 45%, transparent);
+  animation: first-glow 1s ease-in-out infinite alternate;
+}
+@keyframes first-glow { from { box-shadow: 0 0 10px color-mix(in srgb, var(--c, var(--accent)) 25%, transparent); } to { box-shadow: 0 0 28px color-mix(in srgb, var(--c, var(--accent)) 55%, transparent); } }
+.first-badge {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 5; pointer-events: none;
+  padding: 2px 10px; border-radius: var(--btn-radius-sm, 6px); background: #000;
+  border: 1px solid var(--c, var(--accent)); color: var(--c, var(--accent)); font-size: 13px; font-weight: 700; white-space: nowrap;
+}
+.seat-inner .first-badge { position: absolute !important; }
+
+/* ---------- Poison only once someone has it ---------- */
+body:not(.poison-on) .ctr.poison { display: none !important; }
+.poison-start { flex: none !important; min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 18px; color: var(--muted); background: #000; border: 1px solid var(--line); }
+body.poison-on .poison-start { display: none; }
+
+/* ---------- Table: more breathing room ---------- */
+#table .bar, #table.landscape .bar { padding: 8px 16px; }
+.seats, #table.landscape .seats { gap: 12px; padding: 4px 16px 16px; }
+.seat-inner { gap: 10px; padding: 14px; }
+.seat-name { margin-bottom: 2px; }
+.seat-cmd { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Table seat badges ---------- */
+.seat-badges { display: flex; gap: 14px; justify-content: center; align-items: center; margin-top: 4px; }
+.seat-badge { display: inline-flex; align-items: center; gap: 5px; font-size: calc(var(--fit, 160px) * .1); font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); text-shadow: 0 1px 3px #000; }
+.seat-badge i { font-style: normal; font-weight: 400; color: var(--muted); }
+.seat-badge.warn, .seat-badge.warn i { color: var(--danger); }
+.seat-badge.muted { color: var(--muted); }
+/* Seats are short in landscape: keep name, life and badges in view (the ⚔ ☠ button sits in the
+   seat's own corner, turned with it, instead of taking a row) */
+.seat-inner { gap: 4px; padding: 10px 14px; }
+.seat-more { position: absolute !important; right: 10px; bottom: 10px; margin: 0; min-height: 36px; padding: 0 10px; font-size: 13px; }
+.seat-name { max-width: 70%; flex: none; }
+.seat-life { flex: none; }
+.seat-badges { margin-top: 0; }
+
+/* ---------- Seats mode lives in the header; the hint floats and fades ---------- */
+#table .bar .seat-count { display: flex; align-items: center; gap: 6px; margin: 0 auto 0 4px; font-size: 13px; color: var(--text); white-space: nowrap; }
+#table .bar .seat-count[hidden] { display: none; }
+#table .bar .seat-count button { min-height: 32px; width: 32px; padding: 0; font-size: 18px; }
+#table .bar .seat-count .text-btn { width: auto; padding: 0 8px; font-size: 12px; }
+.arrange-toast {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20; pointer-events: none;
+  background: #000; border: 1px solid var(--line); border-radius: var(--btn-radius, 8px); padding: 6px 12px;
+  font-size: 13px; color: var(--muted); white-space: nowrap; animation: toast-fade 3s ease forwards;
+}
+@keyframes toast-fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+#table.landscape .arrange-toast { position: absolute; }
+
+/* ---------- Dice & random picks ---------- */
+#rng-open .die { display: block; }
+#rng-close { display: none; }
+.rng-dice { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.rng-dice button { min-height: 56px; font-size: 20px; font-weight: 800; background: #000; }
+.roll-show {
+  position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.92);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+}
+.roll-what { color: var(--muted); font-size: 18px; letter-spacing: .06em; }
+.roll-v { font-size: min(34vw, 30vh); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; color: var(--muted); }
+.roll-show.done .roll-v { color: var(--text); animation: first-pop .3s ease-out; }
+.roll-by { color: var(--muted); font-size: 15px; }
+.hist-row.prev { opacity: .55; }
+.rng-who { display: flex; flex-direction: column; gap: 8px; }
+.rng-who-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.rng-who-list button { min-height: 44px; padding: 0 14px; background: #000; border: 1.5px solid color-mix(in srgb, var(--c, #555) 55%, #000); color: var(--c); font-weight: 700; }
+.rng-who-list button.on { border-color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+#rng-who-go:disabled { opacity: .4; }
+
+/* ---------- Commander tax as tidy tiles (one per commander, side by side for partners) ---------- */
+.me-extra .me-counters, .seat-panel-ctrs {
+  display: grid !important; grid-template-columns: 1fr; gap: 8px; width: 100%;
+}
+.me-extra .me-counters:has(.ctr.tax[hidden] ~ *), .me-extra .me-counters:has(#ctr-tax1:not([hidden])),
+.seat-panel-ctrs:has(#seat-tax1:not([hidden])) { grid-template-columns: 1fr 1fr; }
+.me-counters .ctr.poison, .me-counters .poison-start { grid-column: 1 / -1; }
+.me-counters .ctr.tax {
+  display: grid !important; grid-template-columns: 1fr 1fr; grid-template-areas: "v v" "undo cast";
+  gap: 6px; padding: 8px; align-items: center;
+}
+.me-counters .ctr.tax[hidden] { display: none !important; }
+.me-counters .ctr.tax > .ctr-v { grid-area: v; text-align: center; padding: 0; }
+.me-counters .ctr.tax > button:first-child { grid-area: undo; }
+.me-counters .ctr.tax > button:last-child { grid-area: cast; color: var(--accent); }
+.me-counters .ctr.tax > button { min-height: 44px; width: 100%; border: 1px solid var(--line); font-size: 17px; }
+.me-counters .ctr.tax .ctr-v b { font-size: 26px; margin-left: 6px; }
+
+/* ---------- Poison and tax tiles: tap left / right halves, no buttons ---------- */
+.me-counters .ctr > button { display: none !important; }
+.me-counters .ctr {
+  position: relative; display: flex !important; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 56px; padding: 6px 28px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.me-counters .ctr.tax { display: flex !important; }
+.me-counters .ctr.tax[hidden] { display: none !important; }
+.me-counters .ctr::before, .me-counters .ctr::after { position: absolute; top: 50%; transform: translateY(-50%); font-size: 18px; color: rgba(255,255,255,.3); pointer-events: none; }
+.me-counters .ctr::before { content: "−"; left: 12px; }
+.me-counters .ctr::after { content: "+"; right: 12px; }
+.me-counters .ctr:active { background: rgba(255,255,255,.05); }
+.me-counters .ctr .ctr-v { display: flex; flex-direction: column; align-items: center; gap: 0; font-size: 12px; }
+.me-counters .ctr .ctr-v b { font-size: 26px !important; margin: 0 !important; line-height: 1.05; }
+
+/* ---------- Colour choice: pastel grid + the phone's own picker ---------- */
+.swatches { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 10px; justify-items: center; }
+.swatch { width: 44px !important; height: 44px !important; }
+.swatch.on { box-shadow: 0 0 0 3px #000, 0 0 0 5px var(--text); border-color: transparent !important; }
+.more-colours { grid-column: 1 / -1; justify-self: stretch; min-height: 44px; font-size: 15px; background: #000; }
+.colour-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+
+/* ---------- Commander search (Scryfall) ---------- */
+.art-search {
+  width: 100%; min-height: 44px; padding: 10px 12px; font-size: 16px;
+  background: #000; border: 1px solid var(--line); border-radius: var(--btn-radius, 8px); color: var(--text);
+}
+.art-results { display: flex; flex-direction: column; gap: 4px; }
+.art-result { text-align: left; min-height: 40px; padding: 8px 12px; font-size: 15px; background: #000; }
+.art-results .hint { margin: 4px 2px; font-size: 13px; }
+.art-pick { min-height: 90px; }
+.art-credit { font-size: 12px; color: var(--muted); }
+.art-pick:not(.has) { font-size: 14px; color: var(--muted); }
+
+/* ---------- Fixes: 360px header, life size from its own panel, partners side by side ---------- */
+@media (max-width: 430px) {
+  #game .bar { gap: 4px; padding-left: 8px; padding-right: 8px; }
+  #game .bar .chip { letter-spacing: 2px; padding: 6px 10px; gap: 6px; }
+  #game .bar .icon-btn { padding: 4px 9px; min-width: 0; }
+  #game .bar .text-btn { padding: 4px 8px; }
+}
+#game .me { container-type: size; }
+#game .me .me-life, #game:has(.me-extra.collapsed) .me .me-life { font-size: min(40cqw, 58cqh); }
+#game .me .me-name { font-size: clamp(13px, 11cqh, 20px); }
+.art-pick.cycle { cursor: pointer; }
+.art-pick.busy { opacity: .5; }
+
+/* Two partner arts: stacked as wide bands (art crops are landscape), with a thin dark divider */
+.me-art, .other-art, .seat .other-art { flex-direction: column !important; }
+.me-art > div, .other-art > div { background-position: center !important; background-size: cover !important; }
+.me-art > div + div, .other-art > div + div { border-top: 2px solid #000; }
+
+/* ---------- My commander damage card (above the opponents) ---------- */
+.dealt { margin: 0 8px 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--card-radius, 14px); background: #000; flex: none; }
+.dealt[hidden] { display: none; }
+.dealt .extra-toggle { min-height: 32px; }
+.dealt.collapsed .dealt-grid { display: none !important; }
+.dealt:not(.collapsed) { padding-bottom: 8px; }
+.dealt.collapsed .chev { transform: rotate(180deg); }
+.dealt .dealt-grid { width: 100%; margin: 0; padding: 0; border: 0; }
+.dealt .cmd-cell.partners { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dealt .cmd-cell.partners .cmd-cell-name { grid-column: 1 / -1; }
+.dealt .cmd-chip { min-height: 40px; }
+.dealt-n { margin-left: 14px; font-variant-numeric: tabular-nums; }
+.cmd-chip-lbl { position: absolute; top: 3px; left: 0; right: 0; text-align: center; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 14px; pointer-events: none; }
+.cmd-chip:has(.cmd-chip-lbl) .cmd-chip-val { margin-top: 10px; }
+.me-counters .ctr.tax .ctr-v > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#game .bar .chip, #table .bar .chip { white-space: nowrap; }
+/* The demo's player view keeps phone width in a wide browser window */
+@media (min-width: 600px) { body.demo-phone #game { max-width: 430px; margin: 0 auto; border-left: 1px solid #1a1a1a; border-right: 1px solid #1a1a1a; } }
+/* Commander art behind commander damage tiles */
+.cmd-chip.has-art { background-size: cover !important; background-position: center !important; }
+.cmd-chip.has-art .cmd-chip-val, .cmd-chip.has-art .cmd-chip-lbl, .cmd-chip.has-art .cmd-chip-h { text-shadow: 0 1px 3px #000, 0 0 12px #000; color: var(--text); }
+.cmd-chip.has-art .cmd-chip-h { color: rgba(255,255,255,.7); }
+#game .bar .status-text:empty { display: none; }
+#game .bar .chip { flex: 0 1 auto; min-width: 0; }

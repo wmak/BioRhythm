@@ -1,0 +1,4 @@
+#!/bin/bash
+# Git pre-commit hook: same checks as Claude's hook. Activate once this folder is a git repo:
+#   git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/scripts/precommit.sh"

@@ -1,0 +1,169 @@
+import {test, expect} from '@playwright/test'
+import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet} from './helpers.mjs'
+
+test('host start life reaches the players who join', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {life: 40})
+  await join(b, code)
+  await expect(myLife(b)).toHaveText('40')
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('40')
+  await expect(card(a, 'Ben').locator('.l')).toHaveText('40')
+})
+
+test('own life: tap −/+ and hold for ±5', async ({browser}) => {
+  const a = await phone(browser, 'Ann')
+  await host(a)
+  await tapHalf(a.locator('#tap-minus'), 'left', 3)
+  await expect(myLife(a)).toHaveText('17')
+  await tapHalf(a.locator('#tap-plus'), 'right', 1)
+  await expect(myLife(a)).toHaveText('18')
+  await hold(a, a.locator('#tap-minus'), 'left', 700)
+  await expect(myLife(a)).toHaveText('13')
+})
+
+test('tapping an opponent changes their life through their phone, once even if a reply is lost', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await tapHalf(card(a, 'Ben'), 'left', 2)
+  await expect(myLife(b)).toHaveText('18')
+  // Ben's phone applies the next change but its reply never arrives: Ann's phone resends it
+  await b.evaluate(() => { window.__dropReplies = 1 })
+  await tapHalf(card(a, 'Ben'), 'left', 1)
+  await expect(myLife(b)).toHaveText('17')
+  await a.waitForTimeout(7000) // timeout + retry
+  await expect(myLife(b)).toHaveText('17') // not 16: the resend is recognised and not applied twice
+  await expect(card(a, 'Ben').locator('.l')).toHaveText('17')
+})
+
+test('changes for a sleeping player arrive when they wake, and are dropped by a reset', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await b.evaluate(() => { window.__offline = true })
+  await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
+  await tapHalf(card(a, 'Ben'), 'left', 3)
+  await expect(myLife(b)).toHaveText('20')
+  await b.evaluate(() => { window.__offline = false })
+  await expect(myLife(b)).toHaveText('17', {timeout: 10000})
+  // Queue another change while asleep, then reset: it must not land in the new game
+  await b.evaluate(() => { window.__offline = true })
+  await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
+  await tapHalf(card(a, 'Ben'), 'left', 2)
+  await a.locator('#reset-open').click()
+  await a.locator('#reset').click()
+  await b.evaluate(() => { window.__offline = false })
+  await expect(myLife(b)).toHaveText('20', {timeout: 10000})
+  await b.waitForTimeout(4000)
+  await expect(myLife(b)).toHaveText('20')
+})
+
+test('reset asks first; Log revert and undoing a reset work for everyone', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await tapHalf(a.locator('#tap-minus'), 'left', 3) // Ann 17
+  await b.waitForTimeout(2700)
+  await tapHalf(b.locator('#tap-minus'), 'left', 5) // Ben 15
+  await b.waitForTimeout(2700)
+  await tapHalf(a.locator('#tap-minus'), 'left', 4) // Ann 13
+  // Revert to just after Ann's first change: Ann 17, Ben 20
+  await a.locator('#hist-open').click()
+  await a.locator('#hist-list .hist-row', {hasText: 'Ann −3'}).click()
+  await a.locator('#revert-go').click()
+  await expect(myLife(a)).toHaveText('17')
+  await expect(myLife(b)).toHaveText('20')
+  // Reset needs a confirmation
+  await a.locator('#reset-open').click()
+  await expect(a.locator('#reset-sheet')).toBeVisible()
+  await a.locator('#reset-cancel').click()
+  await expect(myLife(a)).toHaveText('17')
+  await tapHalf(b.locator('#tap-minus'), 'left', 2) // Ben 18
+  await b.waitForTimeout(2700)
+  await a.locator('#reset-open').click()
+  await a.locator('#reset').click()
+  await expect(myLife(a)).toHaveText('20')
+  await expect(myLife(b)).toHaveText('20')
+  // Undo the reset from the Log
+  await a.locator('#hist-open').click()
+  await a.locator('#hist-list .hist-row.prev', {hasText: 'Ben −2'}).click()
+  await expect(a.locator('#revert-go')).toHaveText('Restore')
+  await a.locator('#revert-go').click()
+  await expect(myLife(a)).toHaveText('17')
+  await expect(myLife(b)).toHaveText('18')
+})
+
+test('commander damage taken and dealt, partners, lethal at 21', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {life: 40})
+  await join(b, code)
+  // Ben plays partners
+  await openMenu(b)
+  await b.locator('#partners-menu [data-n="2"]').click()
+  await closeSheet(b, 'menu-sheet')
+  // Taken: Ann records 3 from Ben's partner A, which also comes off her life
+  const benCell = a.locator('#me-cmdbox .cmd-cell', {hasText: 'Ben'})
+  await expect(benCell.locator('.cmd-chip')).toHaveCount(2)
+  await expect(benCell.locator('.cmd-chip-lbl').first()).toHaveText('A')
+  await tapHalf(benCell.locator('.cmd-chip').first(), 'right', 3)
+  await expect(myLife(a)).toHaveText('37')
+  // Dealt: Ann's commander hits Ben for 21 through her "My commander damage" card
+  await a.locator('#dealt-toggle').click()
+  const dealt = a.locator('#dealt-grid .cmd-cell', {hasText: 'Ben'}).locator('.cmd-chip').first()
+  await hold(a, dealt, 'right', 400 + 350 * 4 - 100) // 5 + 5 + 5 + 5 by holding
+  await tapHalf(dealt, 'right', 1)
+  await expect(myLife(b)).toHaveText('19', {timeout: 10000})
+  await expect(b.locator('#me')).toHaveClass(/dead/)
+})
+
+test('poison hidden until used, lethal at 10; tax moves by 2', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(a.locator('#me-counters .ctr.poison')).toBeHidden()
+  await a.locator('#poison-start').click()
+  await expect(a.locator('#poison-v')).toHaveText('1')
+  await expect(b.locator('#me-counters .ctr.poison')).toBeVisible()
+  await expect(card(b, 'Ann').locator('.pz')).toHaveText('☠1')
+  await tapHalf(a.locator('#me-counters .ctr.poison'), 'right', 9)
+  await expect(a.locator('#me')).toHaveClass(/dead/)
+  await tapHalf(a.locator('#ctr-tax0'), 'right', 2)
+  await expect(a.locator('#tax0-v')).toHaveText('4')
+  await tapHalf(a.locator('#ctr-tax0'), 'left', 3)
+  await expect(a.locator('#tax0-v')).toHaveText('0')
+})
+
+test('switching to 1v1 mid-game changes everyone and hides commander damage and tax', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await openMenu(a)
+  await a.locator('#mode-menu [data-mode="1"]').click()
+  await closeSheet(a, 'menu-sheet')
+  for (const p of [a, b]) {
+    await expect(p.locator('#duel')).toBeVisible()
+    await expect(p.locator('#me-cmdbox')).toBeHidden()
+    await expect(p.locator('#ctr-tax0')).toBeHidden()
+  }
+  await b.locator('#duel-opp-minus').click()
+  await expect(a.locator('#duel-me-life')).toHaveText('19')
+})
+
+test('break: one call back per break', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await openMenu(b)
+  await b.locator('#menu-break').click()
+  await expect(b.locator('#me-break')).toBeVisible()
+  const call = card(a, 'Ben').locator('.callback')
+  await expect(call).toHaveText(/Call back/)
+  await call.click()
+  await expect(b.locator('#me-break-sub')).toHaveText(/Ann called you back/)
+  await expect(call).toBeDisabled()
+  await b.locator('#me-back').click()
+  await expect(b.locator('#me-break')).toBeHidden()
+})

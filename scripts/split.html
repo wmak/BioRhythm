@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioRhythm demo — table + player</title>
+<style>
+  html, body { margin: 0; background: #111; color: #9a93ad; font: 13px system-ui, sans-serif; height: 100%; }
+  .wrap { display: flex; gap: 16px; align-items: flex-start; justify-content: center; padding: 12px; }
+  figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  figcaption { font-weight: 700; letter-spacing: .04em; }
+  .frame { overflow: hidden; border-radius: 14px; outline: 1px solid #333; }
+  iframe { border: 0; display: block; transform-origin: top left; background: #000; }
+</style>
+</head>
+<body>
+  <!-- Demo only: the table and one player side by side, scaled to fit, each with its own storage -->
+  <div class="wrap" id="wrap">
+    <figure><figcaption>Table</figcaption><div class="frame" id="f-table"><iframe src="/?demo=table&ns=table" width="844" height="390" title="Table"></iframe></div></figure>
+    <figure><figcaption>Player</figcaption><div class="frame" id="f-player"><iframe src="/?demo&ns=p1" width="390" height="844" title="Player"></iframe></div></figure>
+  </div>
+  <script>
+    // Scale both phones down together so they fit the window, keeping their shapes
+    const fit = () => {
+      const s = Math.min(1, (innerWidth - 24 - 16) / (844 + 390), (innerHeight - 40) / 844)
+      for (const [id, w, h] of [['f-table', 844, 390], ['f-player', 390, 844]]) {
+        const f = document.getElementById(id)
+        f.style.width = w * s + 'px'; f.style.height = h * s + 'px'
+        f.querySelector('iframe').style.transform = `scale(${s})`
+      }
+    }
+    addEventListener('resize', fit); fit()
+  </script>
+</body>
+</html>

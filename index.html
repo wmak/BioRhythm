@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>BioRhythm — shared life counter</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // The peer-to-peer library needs Promise.withResolvers (iOS 17.4+, Chrome 119+); fill it in for older phones
+    if (!Promise.withResolvers) Promise.withResolvers = function () {
+      let resolve, reject
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+      return {promise, resolve, reject}
+    }
+    // Phones too old for the rest (no WebRTC or <dialog>) get a clear message instead of a blank game
+    window.addEventListener('DOMContentLoaded', () => {
+      if (typeof RTCPeerConnection === 'undefined' || typeof HTMLDialogElement === 'undefined') {
+        document.body.innerHTML = '<main class="screen" style="padding:32px 20px;text-align:center"><h1 style="color:#f5b942">BioRhythm</h1><p>This browser is too old to join a game. Please update iOS (or your browser) and try again.</p></main>'
+      }
+    })
+  </script>
+</head>
+<body>
+  <!-- Lobby -->
+  <main id="lobby" class="screen">
+    <h1 class="brand">BioRhythm</h1>
+    <p class="tag">Every phone keeps its own life total. Everyone sees everyone.</p>
+
+    <label class="field">
+      <span>Your name</span>
+      <input id="name" maxlength="16" autocomplete="nickname" placeholder="Player">
+    </label>
+
+    <button id="open-look" class="look-btn">
+      <span class="look-preview" id="look-preview-lobby"></span>
+      <span>Colour &amp; commander art</span>
+    </button>
+
+    <div class="field">
+      <span>Your commanders</span>
+      <div class="seg" id="partners-lobby">
+        <button data-n="1">One</button>
+        <button data-n="2">Partners</button>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>New game</h2>
+      <div class="seg" id="start-life">
+        <button data-life="20" class="on">20</button>
+        <button data-life="30">30</button>
+        <button data-life="40">40</button>
+      </div>
+      <div class="seg" id="game-mode">
+        <button data-mode="0">Normal</button>
+        <button data-mode="1">1v1</button>
+      </div>
+      <button id="create" class="primary">Start a game</button>
+      <button id="create-table">Host on a table phone</button>
+      <p class="hint">A table phone sits in the middle and shows everyone's life. It isn't a player.</p>
+    </section>
+
+    <section class="card">
+      <h2>Join a game</h2>
+      <input id="code" class="code-input" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false">
+      <button id="join" class="primary">Join</button>
+      <button id="join-table">Join as table display</button>
+      <p class="hint">Or scan the QR code on another player's phone.</p>
+    </section>
+  </main>
+
+  <!-- Game -->
+  <main id="game" class="screen" hidden>
+    <header class="bar">
+      <button id="share" class="chip" aria-label="Show room code">
+        <span class="dot" id="status-dot"></span>
+        <span id="room-label">----</span><span id="peer-count" class="peer-count"></span>
+      </button>
+      <span id="status-text" class="status-text">Connecting…</span>
+      <button id="hist-open" class="icon-btn text-btn" aria-label="Life history">Log</button>
+      <button id="rng-open" class="icon-btn" aria-label="Dice and random picks"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
+      <button id="reset-open" class="icon-btn" aria-label="Reset game">↺</button>
+      <button id="menu" class="icon-btn" aria-label="Menu">⋯</button>
+    </header>
+
+    <!-- Commander damage I deal to others (folded by default) -->
+    <section id="dealt" class="dealt collapsed" hidden>
+      <button id="dealt-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">⚔ Damage I've dealt</span><span class="chev" aria-hidden="true">▾</span></button>
+      <div id="dealt-grid" class="me-cmdbox dealt-grid"></div>
+    </section>
+
+    <section id="others" class="others"></section>
+
+    <section id="me" class="me">
+      <div class="me-art" id="me-art"></div>
+      <!-- In 1v1 this block becomes the ledger's pinned header; otherwise it's layout-transparent -->
+      <div class="me-head" id="me-head">
+        <div class="me-name" id="me-name"></div>
+        <div class="me-life" id="me-life">20</div>
+        <div class="me-delta" id="me-delta"></div>
+        <button class="tap minus" id="tap-minus" aria-label="Lose 1 life"><span>−</span></button>
+        <button class="tap plus" id="tap-plus" aria-label="Gain 1 life"><span>+</span></button>
+      </div>
+      <div class="me-cmd" id="me-cmd"></div>
+      <div class="me-break" id="me-break" hidden>
+        <div class="me-break-title">☕ On a break</div>
+        <div class="me-break-sub" id="me-break-sub"></div>
+        <button id="me-back" class="primary">I'm back</button>
+      </div>
+    </section>
+
+    <!-- Everything that isn't my life total: its own card under my life -->
+    <section id="me-extra" class="me-extra">
+      <button id="extra-toggle" class="extra-toggle" aria-expanded="true">
+        <span id="extra-summary" class="extra-summary"></span><span class="chev" aria-hidden="true">▾</span>
+      </button>
+        <div class="me-cmdbox" id="me-cmdbox" hidden></div>
+        <!-- Poison and commander tax: my own counters -->
+        <div class="me-counters" id="me-counters">
+          <button id="poison-start" class="poison-start" aria-label="Add poison">☠</button>
+          <div class="ctr poison">
+            <button id="poison-minus" aria-label="Remove poison">−</button>
+            <span class="ctr-v">☠ Poison <b id="poison-v">0</b></span>
+            <button id="poison-plus" aria-label="Add poison">+</button>
+          </div>
+          <div class="ctr tax" id="ctr-tax0">
+            <button id="tax0-undo" aria-label="Undo last cast">↶</button>
+            <span class="ctr-v"><span id="tax0-l">Tax</span> <b id="tax0-v">0</b></span>
+            <button id="tax0-cast" aria-label="Cast commander: tax +2">+2</button>
+          </div>
+          <div class="ctr tax" id="ctr-tax1" hidden>
+            <button id="tax1-undo" aria-label="Undo last cast of partner B">↶</button>
+            <span class="ctr-v"><span id="tax1-l">Tax B</span> <b id="tax1-v">0</b></span>
+            <button id="tax1-cast" aria-label="Cast partner B: tax +2">+2</button>
+          </div>
+        </div>
+    </section>
+
+    <!-- 1v1 ledger: both totals pinned on top, every change for both players underneath -->
+    <section id="duel" class="duel" hidden>
+      <div class="duel-head">
+        <div class="duel-col" id="duel-me">
+          <div class="duel-name" id="duel-me-name"></div>
+          <div class="duel-life" id="duel-me-life">20</div>
+          <div class="duel-btns">
+            <button id="duel-me-minus" aria-label="Lose 1 life">−</button>
+            <button id="duel-me-plus" aria-label="Gain 1 life">+</button>
+          </div>
+        </div>
+        <div class="duel-col" id="duel-opp">
+          <div class="duel-name" id="duel-opp-name"></div>
+          <div class="duel-life" id="duel-opp-life">–</div>
+          <div class="duel-btns">
+            <button id="duel-opp-minus" aria-label="Opponent loses 1 life">−</button>
+            <button id="duel-opp-plus" aria-label="Opponent gains 1 life">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="duel-slot" id="duel-slot"></div>
+      <div class="duel-list" id="duel-list"></div>
+    </section>
+  </main>
+
+  <!-- Table display: a phone in the middle of the table showing everyone -->
+  <main id="table" class="screen" hidden>
+    <header class="bar">
+      <button id="t-share" class="chip" aria-label="Show room code">
+        <span class="dot" id="t-dot"></span>
+        <span id="t-code">----</span><span id="t-count" class="peer-count"></span>
+      </button>
+      <span class="status-text" id="t-status"></span>
+      <span class="seat-count" id="t-seatbar" hidden><button id="t-seat-minus" aria-label="One seat fewer">−</button><span><b id="t-seat-n">4</b> seats</span><button id="t-seat-plus" aria-label="One more seat">+</button></span>
+      <button id="t-seats" class="icon-btn text-btn">Seats</button>
+      <button id="t-log" class="icon-btn text-btn">Log</button>
+      <button id="t-first" class="icon-btn" aria-label="Random first player"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
+      <button id="t-reset" class="icon-btn" aria-label="Reset game">↺</button>
+      <button id="t-exit" class="icon-btn text-btn" aria-label="Stop table display">Exit</button>
+    </header>
+    <div class="arrange-toast" id="t-hint" hidden>Tap two seats to swap · ⟳ turns · ✎ renames</div>
+    <section id="seats" class="seats"></section>
+  </main>
+
+  <!-- Table: edit one seat's counters, turned to face that player -->
+  <div id="seat-overlay" class="seat-overlay" hidden>
+    <div id="seat-panel" class="seat-panel">
+      <div class="seat-panel-top"><span id="seat-panel-name" class="seat-panel-name"></span><button id="seat-panel-close" class="sheet-x" aria-label="Close">✕</button></div>
+      <div class="sheet-label" id="seat-panel-cmd-label">Commander damage taken</div>
+      <div id="seat-panel-cmd" class="me-cmdbox seat-panel-cmd"></div>
+      <div class="me-counters seat-panel-ctrs">
+        <button id="seat-poison-start" class="poison-start" aria-label="Add poison">☠</button>
+        <div class="ctr poison"><button id="seat-poison-minus" aria-label="Remove poison">−</button><span class="ctr-v">☠ Poison <b id="seat-poison-v">0</b></span><button id="seat-poison-plus" aria-label="Add poison">+</button></div>
+        <div class="ctr tax" id="seat-tax0"><button id="seat-tax0-undo" aria-label="Undo last cast">↶</button><span class="ctr-v"><span id="seat-tax0-l">Tax</span> <b id="seat-tax0-v">0</b></span><button id="seat-tax0-cast" aria-label="Cast: tax +2">+2</button></div>
+        <div class="ctr tax" id="seat-tax1" hidden><button id="seat-tax1-undo" aria-label="Undo last cast of partner B">↶</button><span class="ctr-v"><span id="seat-tax1-l">Tax B</span> <b id="seat-tax1-v">0</b></span><button id="seat-tax1-cast" aria-label="Cast partner B: tax +2">+2</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share sheet -->
+  <dialog id="share-sheet" class="sheet">
+    <h2>Invite players</h2>
+    <div id="qr" class="qr"></div>
+    <div class="big-code" id="share-code">----</div>
+    <p class="hint" id="share-url"></p>
+    <div class="row">
+      <button id="copy-link">Copy link</button>
+      <button id="close-share" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Commander damage sheet -->
+  <dialog id="cmd-sheet" class="sheet">
+    <h2 id="cmd-title">Commander damage</h2>
+    <p class="hint">Damage their commander has dealt you. It also comes off your life.</p>
+    <div id="cmd-rows" class="cmd-rows"></div>
+    <button id="close-cmd" class="primary">Done</button>
+  </dialog>
+
+  <!-- Look sheet -->
+  <dialog id="look-sheet" class="sheet">
+    <h2>Your look</h2>
+    <div class="field">
+      <span>Colour</span>
+      <div id="swatches" class="swatches"></div>
+      <input type="color" id="colour-input" class="colour-input" aria-hidden="true" tabindex="-1">
+    </div>
+    <div class="field">
+      <span>Commander art <small>(shared with the table)</small></span>
+      <div id="art-slots" class="art-slots"></div>
+    </div>
+    <p class="hint">Saved on this phone for next time. Card data and art from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.</p>
+    <button id="close-look" class="primary">Done</button>
+  </dialog>
+
+  <!-- History -->
+  <dialog id="hist-sheet" class="sheet">
+    <h2>Life history</h2>
+    <div id="hist-list" class="hist-list"></div>
+    <button id="close-hist" class="primary">Done</button>
+  </dialog>
+
+  <!-- Reset confirmation -->
+  <dialog id="reset-sheet" class="sheet">
+    <h2>Reset the game?</h2>
+    <p class="hint">Everyone's life goes back to the starting total and all commander damage is cleared. This can't be undone.</p>
+    <div class="seg" id="reset-life">
+      <button data-life="20">20</button>
+      <button data-life="30">30</button>
+      <button data-life="40">40</button>
+    </div>
+    <div class="row">
+      <button id="reset-cancel">Cancel</button>
+      <button id="reset" class="danger-solid">Reset to <span id="reset-n">20</span></button>
+    </div>
+  </dialog>
+
+  <!-- Revert confirmation (from the Log) -->
+  <dialog id="revert-sheet" class="sheet">
+    <h2>Revert the game?</h2>
+    <p class="hint" id="revert-text"></p>
+    <div class="row">
+      <button id="revert-cancel">Cancel</button>
+      <button id="revert-go" class="danger-solid">Revert</button>
+    </div>
+  </dialog>
+
+  <!-- Dice and random picks -->
+  <dialog id="rng-sheet" class="sheet">
+    <h2>Roll or pick</h2>
+    <div class="sheet-label">Roll</div>
+    <div class="rng-dice" id="rng-dice">
+      <button data-sides="2">Coin</button><button data-sides="4">d4</button><button data-sides="6">d6</button><button data-sides="8">d8</button>
+      <button data-sides="10">d10</button><button data-sides="12">d12</button><button data-sides="20">d20</button>
+    </div>
+    <div class="sheet-label">Pick</div>
+    <button id="rng-opp" class="big">Random opponent<small>Picks one of the other players</small></button>
+    <div id="rng-who" class="rng-who" hidden>
+      <div class="sheet-label">Who's asking?</div>
+      <div id="rng-who-list" class="rng-who-list"></div>
+      <button id="rng-who-go" class="primary">Pick an opponent</button>
+    </div>
+    <button id="rng-any" class="big">Random player<small>Anyone at the table. Before any life changes, it picks who goes first</small></button>
+    <button id="rng-close" class="primary">Close</button>
+  </dialog>
+  <div id="roll-show" class="roll-show" hidden>
+    <div class="roll-what" id="roll-what"></div>
+    <div class="roll-v" id="roll-v"></div>
+    <div class="roll-by" id="roll-by"></div>
+  </div>
+
+  <!-- Menu sheet -->
+  <dialog id="menu-sheet" class="sheet">
+    <h2>Menu</h2>
+    <div class="sheet-label">Your commanders</div>
+    <div class="seg" id="partners-menu">
+      <button data-n="1">One</button>
+      <button data-n="2">Partners</button>
+    </div>
+    <div class="sheet-label">Game mode (changes it for everyone)</div>
+    <div class="seg" id="mode-menu">
+      <button data-mode="0">Normal</button>
+      <button data-mode="1">1v1</button>
+    </div>
+    <div class="sheet-label">Game</div>
+    <button id="menu-look" class="big">Colour &amp; art<small>Your colour and commander pictures</small></button>
+    <button id="menu-first" class="big">Dice &amp; random picks<small>Roll a die, pick an opponent or a player</small></button>
+    <button id="menu-break" class="big"><span id="menu-break-label">Take a break</span><small id="menu-break-sub">Others can call you back once</small></button>
+    <button id="leave" class="big">Leave game<small>Stop playing in this game on this phone</small></button>
+    <button id="menu-reset" class="big danger">Reset game<small>Everyone back to the starting life</small></button>
+    <div class="sheet-label" id="menu-asleep-label" hidden>Players not here</div>
+    <div id="menu-asleep"></div>
+    <button id="close-menu" class="primary">Close</button>
+  </dialog>
+
+  <!-- Random first player: shown on every phone and the table at once -->
+  <div id="first-pick" class="first-pick" hidden>
+    <div class="first-q">Who goes first?</div>
+    <div class="first-name" id="first-name"></div>
+    <div class="first-sub" id="first-sub"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
