@@ -109,7 +109,7 @@ test('commander damage taken and dealt, partners, lethal at 21', async ({browser
   await expect(benCell.locator('.cmd-chip-lbl').first()).toHaveText('A')
   await tapHalf(benCell.locator('.cmd-chip').first(), 'right', 3)
   await expect(myLife(a)).toHaveText('37')
-  // Dealt: Ann's commander hits Ben for 21 through her "My commander damage" card
+  // Dealt: Ann's commander hits Ben for 21 through her "My Commander's Damage" card
   await a.locator('#dealt-toggle').click()
   const dealt = a.locator('#dealt-grid .cmd-cell', {hasText: 'Ben'}).locator('.cmd-chip').first()
   await hold(a, dealt, 'right', 400 + 350 * 4 - 100) // 5 + 5 + 5 + 5 by holding

@@ -10,6 +10,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="sentry.js"></script>
   <script>
     // The peer-to-peer library needs Promise.withResolvers (iOS 17.4+, Chrome 119+); fill it in for older phones
     if (!Promise.withResolvers) Promise.withResolvers = function () {
@@ -29,7 +30,6 @@
   <!-- Lobby -->
   <main id="lobby" class="screen">
     <h1 class="brand">BioRhythm</h1>
-    <p class="tag">Every phone keeps its own life total. Everyone sees everyone.</p>
 
     <label class="field">
       <span>Your name</span>
@@ -49,28 +49,32 @@
       </div>
     </div>
 
-    <section class="card">
-      <h2>New game</h2>
-      <div class="seg" id="start-life">
-        <button data-life="20" class="on">20</button>
-        <button data-life="30">30</button>
-        <button data-life="40">40</button>
+    <!-- One card with two tabs: Join (shown first) and Create -->
+    <section class="card tabs-card" id="start-card">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="join-toggle" aria-selected="true" aria-controls="join-card"><span id="join-title">Join</span></button>
+        <button class="tab by-link-hide" role="tab" id="new-toggle" aria-selected="false" aria-controls="new-card">Create</button>
       </div>
-      <div class="seg" id="game-mode">
-        <button data-mode="0">Normal</button>
-        <button data-mode="1">1v1</button>
+      <div class="card-body" id="join-card" role="tabpanel" aria-labelledby="join-toggle">
+        <input id="code" class="code-input" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        <button id="join" class="primary">Join</button>
+        <button id="join-table">Join as table display</button>
+        <button id="show-new" class="link-btn by-link-show">Start a new game instead</button>
       </div>
-      <button id="create" class="primary">Start a game</button>
-      <button id="create-table">Host on a table phone</button>
-      <p class="hint">A table phone sits in the middle and shows everyone's life. It isn't a player.</p>
-    </section>
-
-    <section class="card">
-      <h2>Join a game</h2>
-      <input id="code" class="code-input" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false">
-      <button id="join" class="primary">Join</button>
-      <button id="join-table">Join as table display</button>
-      <p class="hint">Or scan the QR code on another player's phone.</p>
+      <div class="card-body collapsed" id="new-card" role="tabpanel" aria-labelledby="new-toggle">
+        <div class="seg" id="start-life">
+          <button data-life="20">20</button>
+          <button data-life="30">30</button>
+          <button data-life="40" class="on">40</button>
+        </div>
+        <div class="seg" id="game-mode">
+          <button data-mode="0">Commander</button>
+          <button data-mode="1">1v1</button>
+        </div>
+        <button id="create" class="primary">Start a game</button>
+        <button id="create-table">Host on a table phone</button>
+        <p class="hint">A table phone sits in the middle and shows everyone's life. It isn't a player.</p>
+      </div>
     </section>
   </main>
 
@@ -90,7 +94,7 @@
 
     <!-- Commander damage I deal to others (folded by default) -->
     <section id="dealt" class="dealt collapsed" hidden>
-      <button id="dealt-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">⚔ Damage I've dealt</span><span class="chev" aria-hidden="true">▾</span></button>
+      <button id="dealt-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">⚔ My Commander's Damage</span><span class="chev" aria-hidden="true">▾</span></button>
       <div id="dealt-grid" class="me-cmdbox dealt-grid"></div>
     </section>
 
@@ -246,7 +250,7 @@
   <!-- Reset confirmation -->
   <dialog id="reset-sheet" class="sheet">
     <h2>Reset the game?</h2>
-    <p class="hint">Everyone's life goes back to the starting total and all commander damage is cleared. This can't be undone.</p>
+    <p class="hint">Everyone's life goes back to the starting total, and commander damage, poison and tax are cleared. Changed your mind? Tap a line from before the reset in the Log to restore the game.</p>
     <div class="seg" id="reset-life">
       <button data-life="20">20</button>
       <button data-life="30">30</button>
@@ -300,9 +304,9 @@
       <button data-n="1">One</button>
       <button data-n="2">Partners</button>
     </div>
-    <div class="sheet-label">Game mode (changes it for everyone)</div>
+    <div class="sheet-label" id="mode-menu-label">Game mode (changes it for everyone)</div>
     <div class="seg" id="mode-menu">
-      <button data-mode="0">Normal</button>
+      <button data-mode="0">Commander</button>
       <button data-mode="1">1v1</button>
     </div>
     <div class="sheet-label">Game</div>
@@ -315,6 +319,9 @@
     <div id="menu-asleep"></div>
     <button id="close-menu" class="primary">Close</button>
   </dialog>
+
+  <!-- This phone's clock is far off: other phones drop its changes (or it drops theirs) -->
+  <div id="clock-warn" class="clock-warn" role="alert" hidden><span id="clock-warn-text"></span><button id="clock-warn-x" class="clock-warn-x" aria-label="Dismiss">✕</button></div>
 
   <!-- Random first player: shown on every phone and the table at once -->
   <div id="first-pick" class="first-pick" hidden>

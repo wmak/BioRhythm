@@ -80,4 +80,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## App icon (icon.svg)
+
+The heart and pulse line in `icon.svg` is "Heart beats" by Delapouite (https://delapouite.com), from game-icons.net (https://game-icons.net), licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/). Changes: recoloured green and placed on a black rounded square.
+
+## Card art
+
 Card names and art crops shown in the demo are linked from Scryfall (https://scryfall.com); card art is copyright its artists and Wizards of the Coast. BioRhythm is unofficial Fan Content, not approved or endorsed by Wizards.

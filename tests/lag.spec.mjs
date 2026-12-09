@@ -1,0 +1,93 @@
+import {test, expect} from '@playwright/test'
+import {phone, host, join, table, myLife, card, tapHalf} from './helpers.mjs'
+
+// Watch a number on screen for a while and return every value it showed
+async function watch(page, selector, ms) {
+  return page.evaluate(([sel, ms]) => new Promise(done => {
+    const seen = []
+    const t = setInterval(() => seen.push(Number(document.querySelector(sel)?.textContent)), 20)
+    setTimeout(() => { clearInterval(t); done(seen) }, ms)
+  }), [selector, ms])
+}
+const neverGoesUp = vals => vals.every((v, i) => i === 0 || v <= vals[i - 1])
+
+test('with network lag, rapid taps on an opponent never flicker back', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {lat: 250})
+  await join(b, code, {lat: 250})
+  await expect(card(a, 'Ben')).toBeVisible()
+  const ben = card(a, 'Ben')
+  const watching = watch(a, '#others .other .l', 5000)
+  await tapHalf(ben, 'left', 6)
+  const seen = await watching
+  expect(seen.at(-1)).toBe(14)
+  expect(neverGoesUp(seen.filter(Number.isFinite))).toBe(true)
+  await expect(myLife(b)).toHaveText('14')
+})
+
+test('with network lag, my own rapid taps never flicker', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {lat: 250})
+  await join(b, code, {lat: 250})
+  await expect(card(a, 'Ben')).toBeVisible()
+  const watching = watch(a, '#me-life', 3000)
+  await tapHalf(a.locator('#tap-minus'), 'left', 6)
+  const seen = await watching
+  expect(seen.at(-1)).toBe(14)
+  expect(neverGoesUp(seen)).toBe(true)
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('14')
+})
+
+test('poison minus goes back down to 0 and stays visible', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await a.locator('#poison-start').click()
+  await tapHalf(a.locator('#me-counters .ctr.poison'), 'right', 1)
+  await expect(a.locator('#poison-v')).toHaveText('2')
+  await tapHalf(a.locator('#me-counters .ctr.poison'), 'left', 2)
+  await expect(a.locator('#poison-v')).toHaveText('0')
+  await expect(a.locator('#me-counters .ctr.poison')).toBeVisible()
+  await tapHalf(a.locator('#me-counters .ctr.poison'), 'left', 1)
+  await expect(a.locator('#poison-v')).toHaveText('0')
+})
+
+test('commander damage dealt to a laggy opponent shows at once and lands once', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code, {lat: 2000})
+  await expect(card(a, 'Ben')).toBeVisible({timeout: 15000})
+  await a.waitForTimeout(3000)
+  await a.locator('#dealt-toggle').click()
+  const chip = a.locator('#dealt-grid .cmd-chip').first()
+  await tapHalf(chip, 'right', 2)
+  // Before Ben's phone has even heard of it: Ann sees the damage and the life it costs
+  await expect(chip.locator('.cmd-chip-val')).toHaveText('2', {timeout: 500})
+  await expect(card(a, 'Ben').locator('.l')).toHaveText('18', {timeout: 500})
+  await expect(card(a, 'Ben').locator('.st')).toContainText('sending')
+  // Then it lands on Ben's phone, once, and Ann's view never jumps
+  await expect(myLife(b)).toHaveText('18', {timeout: 15000})
+  for (let i = 0; i < 10; i++) {
+    await expect(chip.locator('.cmd-chip-val')).toHaveText('2')
+    await expect(card(a, 'Ben').locator('.l')).toHaveText('18')
+    await a.waitForTimeout(400)
+  }
+})
+
+test('poison set from the table on a sleeping player shows at once, queued, and arrives on wake', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(a)
+  await table(t, code)
+  const annSeat = t.locator('#seats .seat', {has: t.locator('.seat-name', {hasText: 'Ann'})})
+  await expect(annSeat).toBeVisible()
+  await a.evaluate(() => { window.__offline = true })
+  await t.waitForTimeout(3000)
+  await annSeat.locator('.seat-more').click()
+  await t.locator('#seat-poison-start').click()
+  await expect(t.locator('#seat-poison-v')).toHaveText('1', {timeout: 500})
+  await t.locator('#seat-panel-close').click()
+  await expect(annSeat.locator('.seat-away')).toHaveText('changes queued')
+  await a.evaluate(() => { window.__offline = false })
+  await expect(a.locator('#poison-v')).toHaveText('1', {timeout: 10000})
+  await expect(annSeat.locator('.seat-away')).toHaveCount(0)
+})

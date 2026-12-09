@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BioRhythm demo — table + player</title>
+<title>BioRhythm demo — table + 2 players</title>
 <style>
   html, body { margin: 0; background: #111; color: #9a93ad; font: 13px system-ui, sans-serif; height: 100%; }
-  .wrap { display: flex; gap: 16px; align-items: flex-start; justify-content: center; padding: 12px; }
+  .wrap { display: flex; flex-direction: column; gap: 12px; align-items: center; padding: 12px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; justify-content: center; }
   figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
   figcaption { font-weight: 700; letter-spacing: .04em; }
   .frame { overflow: hidden; border-radius: 14px; outline: 1px solid #333; }
@@ -14,16 +15,20 @@
 </style>
 </head>
 <body>
-  <!-- Demo only: the table and one player side by side, scaled to fit, each with its own storage -->
+  <!-- Demo only: the table on top and the two players below it, scaled to fit, each with its own storage.
+       4 players in all: the two player windows plus 2 simulated (Mira and Tobias). -->
   <div class="wrap" id="wrap">
     <figure><figcaption>Table</figcaption><div class="frame" id="f-table"><iframe src="/?demo=table&ns=table" width="844" height="390" title="Table"></iframe></div></figure>
-    <figure><figcaption>Player</figcaption><div class="frame" id="f-player"><iframe src="/?demo&ns=p1" width="390" height="844" title="Player"></iframe></div></figure>
+    <div class="row">
+    <figure><figcaption>Player 1</figcaption><div class="frame" id="f-p1"><iframe src="/?demo&seat=1&ns=p1" width="390" height="844" title="Player 1"></iframe></div></figure>
+    <figure><figcaption>Player 2</figcaption><div class="frame" id="f-p2"><iframe src="/?demo&seat=2&ns=p2" width="390" height="844" title="Player 2"></iframe></div></figure>
+    </div>
   </div>
   <script>
-    // Scale both phones down together so they fit the window, keeping their shapes
+    // Scale all three phones down together so they fit the window, keeping their shapes
     const fit = () => {
-      const s = Math.min(1, (innerWidth - 24 - 16) / (844 + 390), (innerHeight - 40) / 844)
-      for (const [id, w, h] of [['f-table', 844, 390], ['f-player', 390, 844]]) {
+      const s = Math.min(1, (innerWidth - 24) / 844, (innerWidth - 24 - 16) / (390 + 390), (innerHeight - 24 - 12 - 2 * 22) / (390 + 844))
+      for (const [id, w, h] of [['f-table', 844, 390], ['f-p1', 390, 844], ['f-p2', 390, 844]]) {
         const f = document.getElementById(id)
         f.style.width = w * s + 'px'; f.style.height = h * s + 'px'
         f.querySelector('iframe').style.transform = `scale(${s})`

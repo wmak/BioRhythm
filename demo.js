@@ -1,7 +1,12 @@
 // Demo mode (?demo for a player view, ?demo=table for the table display).
-// Stands in for the network with an in-page room holding 3 simulated players. Their game is a
-// pure function of the clock, so every window opened in the same 10 minutes shows the same
-// game, in step, without a second phone. Normal games never load any of this.
+// Stands in for the network with an in-page room: 4 seats, of which 2 are "humans" (player windows,
+// ?demo&seat=1 and ?demo&seat=2) and the rest simulated bots. ?humans=1 on every window gives the
+// old 1 human + 3 bots. The scripted game is a pure function of the clock, so every window opened in
+// the same 10 minutes shows the same game, in step. A human seat whose window isn't open follows
+// the same script. Normal games never load any of this.
+
+// Simulated seats change their counters with the real game's own rules
+import {applyChange, validChange} from './rules.js'
 
 const WINDOW_MS = 10 * 60 * 1000 // a fresh demo game every 10 minutes
 const TICK_MS = 6000 // one change somewhere at the table every few seconds
@@ -22,8 +27,27 @@ const BOTS = [
   {id: 'demo-tobias', name: 'Tobias', color: '#a8e6b0', commanders: 2, art: [ART.thrasios, ART.tymna]},
   {id: 'demo-quinn', name: 'Quinn', color: '#cdb4f6', commanders: 2}, // partners, none picked: shows the A / B fallback
 ]
-// The 4th seat is "you": the player window's own phone, or a simulated seat on the table view
-export const YOU_ID = 'demo-you'
+// The human seats: each is a player window's own phone, or a simulated seat where that window isn't open
+const HUMANS = [
+  {id: 'demo-you', name: 'You', color: '#f9e29c', commanders: 1},
+  {id: 'demo-you2', name: 'Sam', color: '#f4a6a6', commanders: 1},
+]
+export const YOU_ID = HUMANS[0].id
+
+// Who's at the demo table, from this window's URL (every window must use the same ?humans=)
+const params = () => new URLSearchParams(location.search)
+const humanCount = () => Math.max(1, Math.min(HUMANS.length, parseInt(params().get('humans')) || 2))
+const humans = () => {
+  const hs = HUMANS.slice(0, humanCount())
+  // Two player windows need two names; alone, the one human stays "You" as before
+  return hs.length > 1 ? hs.map((h, k) => k ? h : {...h, name: 'Ash'}) : hs
+}
+const bots = () => BOTS.slice(0, 4 - humanCount())
+// This player window's seat (?seat=1 or 2)
+export function demoSeat() {
+  const hs = humans()
+  return hs[Math.max(1, Math.min(hs.length, parseInt(params().get('seat')) || 1)) - 1]
+}
 
 // Small deterministic PRNG so every window rolls the same dice
 const rng = seed => () => {
@@ -37,12 +61,13 @@ const rng = seed => () => {
 export function demoEvents(now = Date.now()) {
   const epoch = DEMO_EPOCH()
   const r = rng(epoch / 1000)
-  const seats = [...BOTS.map(b => b.id), YOU_ID]
+  const inPlay = bots()
+  const seats = [...inPlay.map(b => b.id), ...humans().map(h => h.id)]
   const out = []
   for (let t = epoch + TICK_MS; t <= now; t += TICK_MS) {
     const who = seats[Math.floor(r() * seats.length)]
     const roll = r()
-    const others = BOTS.filter(b => b.id !== who)
+    const others = inPlay.filter(b => b.id !== who)
     const src = others[Math.floor(r() * others.length)]
     const amount = 1 + Math.floor(r() * 3)
     if (roll < 0.55) out.push({t, who, kind: 'life', n: -amount})
@@ -53,74 +78,119 @@ export function demoEvents(now = Date.now()) {
   return out
 }
 
-function botState(bot, events, names) {
-  const p = {name: bot.name, color: bot.color, commanders: bot.commanders, cmdNames: (bot.art || []).map(a => a.name), life: START, start: START,
+// A scripted event as the change a real phone would be asked to make
+export const scriptOp = e => e.kind === 'cmd' ? {kind: 'cmd', src: e.from, i: e.i, d: e.n}
+  : e.kind === 'poison' ? {kind: 'poison', d: e.n} : {kind: 'life', d: e.n}
+
+// A simulated seat's record and Log: its scripted events plus every change other windows asked
+// of it (asked: [{t, op, by}]), in time order, each applied with the game's rules (rules.js) and
+// logged the way a real phone logs it.
+function botState(bot, events, names, asked = []) {
+  let p = {name: bot.name, color: bot.color, commanders: bot.commanders, cmdNames: (bot.art || []).map(a => a.name), life: START, start: START,
     epoch: DEMO_EPOCH(), cmd: {}, poison: 0, tax: [0, 0], ledger: false, ledgerAt: 0}
   const hist = [{t: DEMO_EPOCH(), d: 0, af: START, by: '', k: 'r'}]
-  for (const e of events) {
-    if (e.who !== bot.id) continue
-    if (e.kind === 'poison') { p.poison = Math.min(10, p.poison + 1); continue }
-    if (e.kind === 'cmd') {
-      const arr = [...(p.cmd[e.from] || [0, 0])]
-      arr[e.i] += e.n
-      p.cmd = {...p.cmd, [e.from]: arr}
-      p.life -= e.n
-      hist.push({t: e.t, d: -e.n, af: p.life, by: bot.name, k: 'c', from: names[e.from]})
-      continue
-    }
-    p.life += e.n
-    hist.push({t: e.t, d: e.n, af: p.life, by: bot.name, k: 'l'})
+  const changes = [...events.filter(e => e.who === bot.id).map(e => ({t: e.t, op: scriptOp(e), by: bot.name})), ...asked]
+    .sort((x, y) => x.t - y.t)
+  for (const {t, op, by} of changes) {
+    const before = p.life
+    p = {...p, ...applyChange(p, op)}
+    const d = p.life - before
+    if (!d) continue
+    hist.push(op.kind === 'cmd' ? {t, d, af: p.life, by, k: 'c', from: names[op.src] ?? op.srcName ?? '?'} : {t, d, af: p.life, by, k: 'l'})
   }
   return {p, hist: hist.slice(-60)}
 }
 
 // A stand-in for Trystero's room with the same calls the app makes.
-// asTable: the table window simulates the "you" seat too, so it shows all 4 players.
-// busy: show every card state at once (Quinn on a break, Tobias's phone asleep) for checking layouts
-export function demoJoinRoom({asTable, youName = 'You', youColor = '#f9e29c', busy = false}) {
-  const selfId = asTable ? 'demo-table' : YOU_ID
-  const bots = asTable ? [...BOTS, {id: YOU_ID, name: youName, color: youColor, commanders: 1}] : BOTS
-  const names = Object.fromEntries([...BOTS, {id: YOU_ID, name: youName}].map(b => [b.id, b.name]))
+// asTable: the table window simulates every seat (human seats too, until their window opens).
+// busy: show every card state at once (a bot on a break, Tobias's phone asleep) for checking layouts
+export function demoJoinRoom({asTable, busy = false}) {
+  const self = asTable ? null : demoSeat()
+  const selfId = asTable ? 'demo-table' : self.id
+  const hs = humans()
+  const seats = [...bots(), ...hs].filter(b => b.id !== selfId) // everyone this window shows besides itself
+  const names = Object.fromEntries([...bots(), ...hs].map(b => [b.id, b.name]))
+  const onBreak = busy ? (seats.find(b => b.id === 'demo-quinn') ?? seats.find(b => b.id === 'demo-mira'))?.id : null
   const userStates = {}
-  // When run by the demo server, the table and player windows share what happens over a small
-  // message bus: the player's real seat (including your taps) shows on the table, and taps on
-  // the table reach the player's phone. Without the demo server each window runs on its own.
+  // All demo windows share what happens over a small message bus: each player window publishes its
+  // real seat (including taps), every other window shows it, and taps on a human's card reach that
+  // human's window. Windows in the same browser (the frames of split.html) talk over a
+  // BroadcastChannel; separate windows also go through the demo server, if it's running. Frames
+  // don't open a server connection: with live reload, three frames would hold all 6 connections the
+  // browser allows per site, and every message would wait forever.
   const me = Math.random().toString(36).slice(2)
-  const post = m => fetch('/__demo/msg', {method: 'POST', body: JSON.stringify({...m, from: me})}).catch(() => {})
-  let sharedGame = null
-  let youLive = null // the player window's own seat, as it last published it
-  let youHist = null
-  try {
-    const es = new EventSource('/__demo/bus')
-    es.onmessage = e => {
-      let m
-      try { m = JSON.parse(e.data) } catch { return }
-      if (m.from === me) return
-      if (m.type === 'extra') { extra[m.id] = (extra[m.id] ?? 0) + m.d; tick() }
-      if (m.type === 'extra-op') { applyBotOp(m.id, m.op); tick() }
-      if (m.type === 'game') sharedGame?.(m.v)
-      if (asTable && m.type === 'you') { youLive = m.v; tick() }
-      if (asTable && m.type === 'you-hist') { youHist = m.v; tick() }
-      if (asTable && m.type === 'you-art') userStates.art?._setBot(YOU_ID, m.v)
-      if (!asTable && m.type === 'adjust') room._onAdjust?.(m.d, m.by, m.op)
-      if (!asTable && m.type === 'hello') publishYou()
-    }
-    es.onopen = () => post({type: 'hello'})
-  } catch {}
-  let lastYou = null, lastYouHist = null, lastYouArt = null
-  const publishYou = () => {
-    if (lastYou) post({type: 'you', v: lastYou})
-    if (lastYouHist) post({type: 'you-hist', v: lastYouHist})
-    if (lastYouArt) post({type: 'you-art', v: lastYouArt})
+  const framed = window.top !== window
+  let bc = null
+  try { bc = new BroadcastChannel('biorhythm-demo') } catch {}
+  let n = 0
+  const post = m => {
+    const msg = {...m, from: me, mid: me + ':' + n++}
+    try { bc?.postMessage(msg) } catch {}
+    if (!framed) fetch('/__demo/msg', {method: 'POST', body: JSON.stringify(msg)}).catch(() => {})
   }
-  const states = {}
-  const extra = {} // life changes other phones asked a bot for (tapping its card)
-  const extraOps = {} // counter changes asked of a bot: {cmd: {[src]: [a, b]}, poison, tax: [a, b]}
-  const applyBotOp = (id, op) => {
-    const x = extraOps[id] ??= {cmd: {}, poison: 0, tax: [0, 0]}
-    if (op.kind === 'cmd') { const a = x.cmd[op.src] ??= [0, 0]; a[op.i] += op.d; extra[id] = (extra[id] ?? 0) - op.d }
-    if (op.kind === 'poison') x.poison += op.d
-    if (op.kind === 'tax') x.tax[op.i] += op.d
+  let sharedGame = null
+  const live = {} // human seats whose window is open: {[id]: {p, hist}}, as they last published them
+  const seen = new Set() // a message can come both ways: handle it once
+  const receive = m => {
+    if (!m || typeof m !== 'object' || m.from === me) return
+    if (seen.has(m.mid)) return
+    seen.add(m.mid); if (seen.size > 2000) seen.delete(seen.values().next().value)
+    const other = m.id && m.id !== selfId && names[m.id]
+    if (m.type === 'asked' && noteRid(m.id, m.rid)) { noteAsk(m.id, m.change); tick() }
+    if (m.type === 'game') sharedGame?.(m.v)
+    if (other && m.type === 'seat') { (live[m.id] ??= {}).p = m.v; tick() }
+    if (other && m.type === 'seat-hist') { (live[m.id] ??= {}).hist = m.v; tick() }
+    if (other && m.type === 'seat-art') userStates.art?._setBot(m.id, m.v)
+    if (!asTable && m.type === 'adjust' && m.to === selfId) onAdjust(m)
+    if (m.type === 'adjust-reply') replies.get(m.ask)?.(m.res)
+    if (!asTable && m.type === 'hello') publishMine()
+  }
+  if (bc) bc.onmessage = e => receive(e.data)
+  if (!framed) {
+    try {
+      const es = new EventSource('/__demo/bus')
+      es.onmessage = e => { try { receive(JSON.parse(e.data)) } catch {} }
+      es.onopen = () => post({type: 'hello'})
+    } catch {}
+  }
+  setTimeout(() => post({type: 'hello'}), 0)
+  // A tap on a human seat whose window is open goes to that window's app as a real request, and
+  // its answer comes back, as on the network (the request ids let the sender stop showing it as queued)
+  const actions = {}
+  const replies = new Map()
+  const onAdjust = async m => {
+    if (m.sender === 'demo-table') userStates.role?._setBot('demo-table', 'table') // so it reads "by Table"
+    let res
+    try { res = await actions.adjust?.req?.(m.msg, {userId: m.sender}) } catch {}
+    post({type: 'adjust-reply', ask: m.ask, res})
+  }
+  const ask = msg => new Promise(resolve => {
+    const id = Math.random().toString(36).slice(2)
+    const done = res => { replies.delete(id); clearTimeout(t); resolve(res) }
+    const t = setTimeout(() => done(undefined), 3000)
+    replies.set(id, done)
+    post({type: 'adjust', to: msg.to, sender: selfId, ask: id, msg})
+  })
+  // Request ids a simulated seat has applied: shown in its record like a real phone's, and never applied twice
+  const rids = {}
+  const noteRid = (id, rid) => {
+    if (typeof rid !== 'string') return true
+    const list = rids[id] ??= []
+    if (list.includes(rid)) return false
+    list.push(rid); if (list.length > 30) list.shift()
+    return true
+  }
+  const mine = {} // this player window's own seat, as it last published it: {player, hist, art}
+  const TYPES = {player: 'seat', hist: 'seat-hist', art: 'seat-art'}
+  const publishMine = () => { for (const [name, v] of Object.entries(mine)) post({type: TYPES[name], id: selfId, v}) }
+  // Changes other windows asked of a simulated seat (a tap on its card, commander damage, poison,
+  // tax): [{t, op, by}] per seat, shared with every window so they all work out the same record
+  const asked = {}
+  const noteAsk = (id, change) => {
+    if (!change || !validChange(change.op) || !Number.isFinite(change.t)) return
+    const list = asked[id] ??= []
+    list.push({t: change.t, op: change.op, by: String(change.by ?? '')})
+    if (list.length > 500) list.shift()
   }
   let joinCbs = []
 
@@ -133,9 +203,7 @@ export function demoJoinRoom({asTable, youName = 'You', youColor = '#f9e29c', bu
       set: v => {
         const prev = vals[selfId]; vals[selfId] = v
         cbs.forEach(cb => cb(v, {self: true, userId: selfId, prev}))
-        if (!asTable && name === 'player') { lastYou = v; post({type: 'you', v}) }
-        if (!asTable && name === 'hist') { lastYouHist = v; post({type: 'you-hist', v}) }
-        if (!asTable && name === 'art') { lastYouArt = v; post({type: 'you-art', v}) }
+        if (!asTable && TYPES[name]) { mine[name] = v; post({type: TYPES[name], id: selfId, v}) }
       },
       onChange: cb => cbs.push(cb),
       _setBot: (id, v) => {
@@ -151,65 +219,59 @@ export function demoJoinRoom({asTable, youName = 'You', youColor = '#f9e29c', bu
 
   const tick = () => {
     const events = demoEvents()
-    for (const bot of bots) {
-      let {p, hist} = botState(bot, events, names)
-      p.life += extra[bot.id] ?? 0
-      const x = extraOps[bot.id]
-      if (x) {
-        p.poison = Math.max(0, p.poison + x.poison)
-        p.tax = p.tax.map((v, k) => Math.max(0, v + x.tax[k]))
-        for (const [src, a] of Object.entries(x.cmd)) {
-          const cur = [...(p.cmd[src] || [0, 0])]
-          p.cmd = {...p.cmd, [src]: cur.map((v, k) => Math.max(0, v + a[k]))}
-        }
-      }
-      // The table shows the player window's real seat when that window is open
-      if (bot.id === YOU_ID && youLive) { p = {...youLive}; hist = youHist ?? hist }
-      if (busy && bot.id === 'demo-quinn') p.brk = DEMO_EPOCH() + 1
+    for (const bot of seats) {
+      let {p, hist} = botState(bot, events, names, asked[bot.id])
+      // A human seat whose window is open shows that window's real seat
+      p.rids = [...(rids[bot.id] ?? [])]
+      if (live[bot.id]?.p) { p = {...live[bot.id].p}; hist = live[bot.id].hist ?? hist }
+      if (bot.id === onBreak) p.brk = DEMO_EPOCH() + 1
       userStates.player?._setBot(bot.id, p)
       userStates.hist?._setBot(bot.id, hist)
-      if (bot.art) userStates.art?._setBot(bot.id, bot.art.map(a => a.url))
+      if (bot.art && !live[bot.id]) userStates.art?._setBot(bot.id, bot.art.map(a => a.url))
     }
-    // The player window's own seat follows the same script, applied through the app itself
-    if (!asTable) room._onYouEvents?.(events.filter(e => e.who === YOU_ID))
+    // A player window's own seat follows the same script, applied through the app itself
+    if (!asTable) room._onYouEvents?.(events.filter(e => e.who === selfId))
   }
 
   const room = {
     makeState: (name, init) => {
       let v = name === 'game' ? {start: START, epoch: DEMO_EPOCH(), ledger: false, ledgerAt: 0} : init
       const cbs = []
-      // Shared game state (resets, rolls, picks, reverts) goes to the other demo window too
+      // Shared game state (resets, rolls, picks, reverts) goes to the other demo windows too
       if (name === 'game') sharedGame = nv => { v = nv; cbs.forEach(cb => cb(v)) }
       return {get: () => v, set: nv => { v = nv; cbs.forEach(cb => cb(v)); if (name === 'game') post({type: 'game', v: nv}) }, onChange: cb => { cbs.push(cb); setTimeout(() => cb(v), 0) }}
     },
     makeUserState: name => userState(name),
-    makeAction: () => {
-      const handlers = {}
+    makeAction: name => {
+      const handlers = actions[name] = {}
       return {
         send: async () => {},
         onMessage: cb => { handlers.msg = cb },
         onRequest: cb => { handlers.req = cb },
-        // Tapping a bot's card: the "bot phone" accepts the change
+        // Tapping another seat's card: a simulated seat accepts the change itself
         request: async msg => {
-          if (!msg || !Number.isInteger(msg.d)) return false
-          // Tapping "You" on the table goes to the player window, which owns that seat
-          const op = msg.kind ? {kind: msg.kind, src: msg.src, i: msg.i, d: msg.d, srcName: msg.srcName} : null
-          if (msg.to === YOU_ID && youLive) { post({type: 'adjust', d: msg.d, by: 'Table', op}); return true }
-          if (op) { applyBotOp(msg.to, op); post({type: 'extra-op', id: msg.to, op}) }
-          else { extra[msg.to] = (extra[msg.to] ?? 0) + msg.d; post({type: 'extra', id: msg.to, d: msg.d}) }
+          // A human seat whose window is open owns its seat: the tap goes to that window
+          if (live[msg?.to]) return ask(msg)
+          // Like a real phone: a change that isn't valid is refused, and a resend isn't applied twice
+          const op = {kind: msg?.kind || 'life', src: msg?.src, i: msg?.i, d: msg?.d, srcName: msg?.srcName}
+          if (!validChange(op) || !seats.some(b => b.id === msg.to)) return false
+          if (!noteRid(msg.to, msg.rid)) return true
+          const change = {t: Date.now(), op, by: asTable ? 'Table' : names[selfId]}
+          noteAsk(msg.to, change)
+          post({type: 'asked', id: msg.to, change, rid: msg.rid})
           tick()
           return true
         },
       }
     },
-    getPeers: () => Object.fromEntries(bots.filter(b => !(busy && b.id === 'demo-tobias')).map(b => ['peer-' + b.id, {userId: b.id}])),
+    getPeers: () => Object.fromEntries(seats.filter(b => !(busy && b.id === 'demo-tobias')).map(b => ['peer-' + b.id, {userId: b.id}])),
     getSelf: async () => ({userId: selfId}),
     onUserJoin: cb => { joinCbs.push(cb) },
     onUserLeave: () => {},
     onError: () => {},
     leave: async () => { clearInterval(timer) },
   }
-  setTimeout(() => { tick(); bots.forEach(b => joinCbs.forEach(cb => cb({userId: b.id}))) }, 50)
+  setTimeout(() => { tick(); seats.forEach(b => joinCbs.forEach(cb => cb({userId: b.id}))) }, 50)
   const timer = setInterval(tick, 1000)
   return room
 }

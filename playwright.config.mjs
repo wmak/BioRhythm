@@ -9,5 +9,5 @@ export default defineConfig({
   workers: 4,
   reporter: [['list']],
   use: {baseURL: 'http://127.0.0.1:8099', channel: 'chrome', headless: true, trace: 'off', viewport: {width: 390, height: 844}},
-  webServer: {command: 'node scripts/demo-server.mjs 8099', url: 'http://127.0.0.1:8099/', reuseExistingServer: false, timeout: 15000},
+  webServer: {command: 'node scripts/demo-server.mjs 8099 --no-reload', url: 'http://127.0.0.1:8099/', reuseExistingServer: false, timeout: 15000},
 })

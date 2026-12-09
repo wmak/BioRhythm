@@ -1,0 +1,122 @@
+// The home page: name, colour, commanders, and the Join and Create tabs.
+import {renderArtSlots} from './art.js'
+import {$, CODE_CHARS, COLORS, cleanText, key, store} from './env.js'
+import {bindSeg} from './input.js'
+import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyColor, setMyCommanders, setMyName, setNewGameLedger, setNewGameLife} from './prefs.js'
+import {game, me, publish, redraw, startGame} from './sync.js'
+
+// ---------- Lobby ----------
+$('name').value = myName
+$('name').addEventListener('input', e => {
+  setMyName(cleanText(e.target.value, 16))
+  store.set('biorhythm:name', myName)
+})
+
+// The demo's seat: its name and colour, for this visit only (nothing is saved)
+export const useSeat = seat => { setMyName(seat.name); setMyColor(seat.color) }
+export function setColor(c) {
+  setMyColor(c)
+  store.set('biorhythm:color', c)
+  renderSwatches()
+  renderLookPreview()
+  if (me) { me.color = c; publish() }
+}
+
+// 16 pastels to choose from (the 8 defaults plus 8 more), and "More colours…" for the phone's
+// own colour picker. A custom pick shows as an extra swatch at the end.
+export const SWATCHES = [...COLORS, '#f9b4a0', '#d4ec9a', '#bfe6f5', '#b5bdf7', '#e3b3ef', '#e8d3b0', '#b7f0d8', '#d6d6e0']
+export function renderSwatches() {
+  const list = SWATCHES.includes(myColor) ? SWATCHES : [...SWATCHES, myColor]
+  const more = document.createElement('button')
+  more.className = 'more-colours'
+  more.textContent = 'More colours…'
+  more.onclick = () => {
+    const input = $('colour-input')
+    input.value = myColor
+    try { input.showPicker() } catch { input.click() }
+  }
+  $('swatches').replaceChildren(...list.map(c => {
+    const b = document.createElement('button')
+    b.className = 'swatch' + (c === myColor ? ' on' : '')
+    b.style.background = c
+    b.setAttribute('aria-label', `Colour ${c}`)
+    b.onclick = () => setColor(c)
+    return b
+  }), more)
+}
+$('colour-input').addEventListener('change', e => setColor(e.target.value))
+
+export function renderLookPreview() {
+  const el = $('look-preview-lobby')
+  el.style.setProperty('--c', myColor)
+  el.style.backgroundImage = myArt[0] ? `url(${myArt[0].thumb})` : ''
+}
+
+renderSwatches()
+
+export function bindPartners(el) {
+  const paint = () => el.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.n === myCommanders))
+  el.addEventListener('click', e => {
+    const b = e.target.closest('button[data-n]')
+    if (!b) return
+    setMyCommanders(+b.dataset.n)
+    store.set('biorhythm:commanders', myCommanders)
+    paintPartners()
+    renderArtSlots()
+    if (me) { me.commanders = myCommanders; publish(); redraw() }
+  })
+  return paint
+}
+export const partnerPainters = [bindPartners($('partners-lobby')), bindPartners($('partners-menu'))]
+export const paintPartners = () => partnerPainters.forEach(p => p())
+paintPartners()
+
+bindSeg($('start-life'), () => newGameLife, v => { setNewGameLife(v); store.set('biorhythm:startLife', v) })
+
+// Game mode picked when starting a room: normal, or a 1v1 ledger. It's shared with the room.
+export const paintMode = () => $('game-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.mode === '1') === newGameLedger))
+$('game-mode').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mode]')
+  if (!b) return
+  setNewGameLedger(b.dataset.mode === '1')
+  store.set('biorhythm:ledger', newGameLedger)
+  paintMode()
+})
+paintMode()
+
+export function randomCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(4))
+  return [...bytes].map(b => CODE_CHARS[b % CODE_CHARS.length]).join('')
+}
+export const cleanCode = s => (s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
+
+$('code').addEventListener('input', e => { e.target.value = cleanCode(e.target.value) })
+$('create').onclick = () => startGame(randomCode(), newGameLife, newGameLedger)
+$('join').onclick = () => {
+  const code = cleanCode($('code').value)
+  if (code.length !== 4) { $('code').focus(); return }
+  startGame(code, null)
+}
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click() })
+// Opened from a game link without a name yet: show only the Join card, with that game's code,
+// so a new player can't start a different game by mistake. Enter after the name joins.
+export function lobbyByLink(code) {
+  $('lobby').classList.toggle('by-link', !!code)
+  $('join-title').textContent = code ? `Join game ${code}` : 'Join'
+  if (code) $('code').value = code
+  if (code) openCard('join')
+}
+// The home page's card has two tabs, Join and Create: one panel shows at a time
+export function openCard(which) {
+  for (const [name, panel, tab] of [['join', $('join-card'), $('join-toggle')], ['new', $('new-card'), $('new-toggle')]]) {
+    panel.classList.toggle('collapsed', name !== which)
+    tab.setAttribute('aria-selected', String(name === which))
+  }
+}
+$('join-toggle').onclick = () => openCard('join')
+$('new-toggle').onclick = () => openCard('new')
+$('name').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return
+  if ($('lobby').classList.contains('by-link')) $('join').click(); else e.target.blur()
+})
+$('show-new').onclick = () => { lobbyByLink(null); openCard('new'); $('new-card').scrollIntoView({behavior: 'smooth', block: 'center'}) }

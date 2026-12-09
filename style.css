@@ -841,3 +841,106 @@ body.poison-on .poison-start { display: none; }
 .cmd-chip.has-art .cmd-chip-h { color: rgba(255,255,255,.7); }
 #game .bar .status-text:empty { display: none; }
 #game .bar .chip { flex: 0 1 auto; min-width: 0; }
+
+/* ---------- Mobile polish ---------- */
+/* Phones only flash a thin scroll bar while scrolling; a desktop window showing the same page
+   (the demo) shouldn't draw permanent ones */
+@media (hover: hover) and (pointer: fine) {
+  * { scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; }
+}
+/* Holding a control (hold for ±5) must never start a text selection or the iOS callout */
+#game, #table, .sheet { -webkit-touch-callout: none; }
+
+/* Sheets: 100vw is wider than the screen whenever a scroll bar takes space, so use 100%.
+   Rows keep their own height (they used to be squashed on short screens, with the text of one
+   row drawn over the next); a sheet taller than the screen scrolls instead. */
+.sheet { width: 100%; overflow-x: hidden; }
+.sheet > * { flex-shrink: 0; }
+.sheet .hist-list { flex: 1 1 0; min-height: 120px; }
+/* The hidden native colour picker took a full row's width and pushed the sheet sideways */
+input.colour-input { width: 1px !important; height: 1px !important; min-height: 0; top: 0; left: 0; }
+
+/* Dice: four equal columns that can shrink (a long label no longer pushes d8 off a narrow
+   screen); on a short, wide screen (the table phone) one row, so the sheet fits without scrolling */
+.rng-dice { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rng-dice button { padding: 0 4px; }
+@media (max-width: 340px) { .rng-dice button { font-size: 17px; } }
+@media (orientation: landscape) and (max-height: 480px) {
+  .rng-dice { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .rng-dice button { min-height: 48px; font-size: 17px; }
+  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .sheet > h2:first-of-type { font-size: 24px; margin-bottom: 2px; }
+  .sheet button.big { padding: 6px 0; font-size: 22px; }
+  .sheet-label { margin-top: 4px; }
+}
+
+/* Short phones: tighter sheets, so the menu fits (or nearly) without scrolling */
+@media (orientation: portrait) and (max-height: 700px) {
+  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .sheet-x { top: calc(8px + env(safe-area-inset-top)); }
+  .sheet > h2:first-of-type { font-size: 26px; margin-bottom: 2px; }
+  .sheet .seg button { min-height: 44px; }
+  .sheet button.big { padding: 7px 0; font-size: 22px; }
+  .sheet button.big small { font-size: 13px; margin-top: 1px; }
+  .sheet-label { margin-top: 4px; }
+}
+
+/* My own life is never squeezed out: on a short phone the open counters card scrolls instead */
+#game .me { min-height: 104px; }
+#game .me-extra:not(.collapsed) { flex: 0 1 auto; min-height: 44px; overflow-y: auto; overscroll-behavior: contain; }
+#game .me-extra > * { flex-shrink: 0; }
+
+/* Small controls keep their look but get a finger-sized touch area */
+.others .other .st:has(.callback) { overflow: visible; }
+.others .other .st .callback, #table .bar button, .dealt .extra-toggle, .me-extra .extra-toggle, .seat-more { position: relative; }
+.others .other .st .callback::after, #table .bar button::after, .dealt .extra-toggle::after,
+.me-extra .extra-toggle::after, .seat-more::after { content: ''; position: absolute; inset: -6px -2px; }
+.others .other .st .callback::after { inset: -12px -6px; }
+/* The call-back button never pokes out of a narrow card: its label shortens instead */
+.others .other .st .callback { display: inline-block; max-width: 100%; white-space: nowrap; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; }
+.cmd-chip-lbl { font-size: 11px; }
+
+/* ---------- Lobby opened from a game link: just the Join card, code filled in ---------- */
+#lobby.by-link #new-card, #lobby.by-link .by-link-hide { display: none; }
+#lobby:not(.by-link) .by-link-show { display: none; }
+.link-btn { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 14px; min-height: 44px; }
+/* Fold chevrons: a slightly wider arrow drawn in CSS (the ▾ character was small and narrow) */
+.extra-toggle .chev {
+  flex: none; width: 16px; height: 8px; font-size: 0; background: currentColor;
+  clip-path: polygon(0 0, 50% 73%, 100% 0, 100% 27%, 50% 100%, 0 27%);
+}
+
+/* ---------- Home page: one card with Join and Create tabs ---------- */
+.tabs-card { padding: 0; gap: 0; overflow: hidden; }
+.tabs { display: flex; border-bottom: 1px solid var(--line); }
+.tab {
+  flex: 1; min-height: 56px; padding: 0 12px; border: 0; border-radius: 0 !important; background: none;
+  font-size: 18px; font-weight: 700; color: var(--muted);
+  box-shadow: inset 0 -3px 0 transparent; transition: color .15s, box-shadow .15s;
+}
+.tab[aria-selected="true"] { color: var(--text); font-weight: 800; box-shadow: inset 0 -3px 0 var(--accent); }
+.card-body { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.card-body.collapsed { display: none; }
+
+/* ---------- This phone's clock is far off ---------- */
+.clock-warn { display: flex; gap: 10px; align-items: center; margin: 6px 12px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--btn-radius, 8px); background: #000; color: var(--text); font-size: 14px; line-height: 1.3; flex: none; }
+.clock-warn[hidden] { display: none; }
+.clock-warn > span { flex: 1; }
+.clock-warn-x { flex: none; width: 36px; min-height: 36px; padding: 0; background: #000; border: 1px solid var(--line); }
+/* Player header: the room code keeps the width it needs; the four buttons share the rest evenly */
+#game .bar > button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; }
+#game .bar .chip { flex: 0 0 auto; }
+#game .bar .status-text { flex: 0 1 auto; }
+/* The counters card opens upward, so its header stays at the bottom, under the finger that tapped it */
+.me-extra .extra-toggle { order: 1; position: sticky; bottom: 0; background: #000; z-index: 1; }
+.me-extra.collapsed { padding-bottom: 8px; } /* same as open, so the header does not shift */
+/* The counters card's title looks the same folded as open (it turns red when folded near lethal) */
+.me-extra.collapsed .extra-summary { color: inherit; font-size: inherit; font-weight: inherit; }
+.me-extra.collapsed.danger .extra-summary { color: var(--danger); }
+/* Reset (↺) in the header is red, like the other controls that wipe the game */
+#reset-open, #t-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, #000); }
+
+/* ---------- No connection (offline, or no relay reachable) ---------- */
+.dot.down { background: var(--danger); box-shadow: none; }
+.status-text.down { color: var(--danger); }

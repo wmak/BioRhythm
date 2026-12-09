@@ -10,6 +10,8 @@ import {fileURLToPath} from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = +(process.argv[2] || 8090)
+// --no-reload: the test server. Editing a file mid-run must not reload the pages under test.
+const LIVE_RELOAD = !process.argv.includes('--no-reload')
 const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json'}
@@ -36,7 +38,7 @@ createServer(async (req, res) => {
   }
   if (path === '/__demo/msg' && req.method === 'POST') {
     // Only the demo's own pages may post (blocks other web pages from talking to it)
-    if (req.headers.origin !== `http://127.0.0.1:${PORT}`) { res.writeHead(403).end(); return }
+    if (![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { res.writeHead(403).end(); return }
     let body = ''
     req.on('data', c => { body += c; if (body.length > 200000) req.destroy() })
     req.on('end', () => { for (const c of bus) c.write(`data: ${body.replace(/\n/g, ' ')}\n\n`); res.writeHead(204).end() })
@@ -49,17 +51,17 @@ createServer(async (req, res) => {
   try {
     let body = await readFile(file)
     const type = TYPES[extname(file)] || 'application/octet-stream'
-    if (extname(file) === '.html') body = Buffer.from(body.toString().replace('</body>', RELOAD + '</body>'))
+    if (LIVE_RELOAD && extname(file) === '.html') body = Buffer.from(body.toString().replace('</body>', RELOAD + '</body>'))
     res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'no-store'})
     res.end(body)
   } catch {
     res.writeHead(404).end('not found')
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`demo server on http://127.0.0.1:${PORT}/ (live reload on)`))
+}).listen(PORT, '127.0.0.1', () => console.log(`demo server on http://127.0.0.1:${PORT}/ (live reload ${LIVE_RELOAD ? 'on' : 'off'})`))
 
 // Reload all demo windows shortly after any change (debounced, ignoring screenshots and deps)
 let timer = null
-watch(ROOT, {recursive: true}, (_, name) => {
+if (LIVE_RELOAD) watch(ROOT, {recursive: true}, (_, name) => {
   if (!name || /^(screenshots|node_modules|test-results|playwright-report|tests|\.git)\//.test(name) || name.startsWith('.')) return
   clearTimeout(timer)
   timer = setTimeout(() => { for (const c of clients) c.write(`data: ${name}\n\n`) }, 150)

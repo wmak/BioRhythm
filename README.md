@@ -1,41 +1,200 @@
 # BioRhythm
 
-A phone-first life counter for tabletop card games. Every player opens the page
-on their own phone, joins the same room (4-letter code or QR), and controls
-their own life total. Everyone sees everyone's totals live.
+A phone-first life counter for Magic: The Gathering, built for Commander. Every
+player opens the page on their own phone, joins the same game (a 4-letter code
+or a QR code), and keeps their own life total. Everyone sees everyone's totals
+live. A spare phone in the middle of the table can show every seat at once.
 
-It's a fully static site: no backend. Phones find each other with
-[Trystero](https://github.com/dmotz/trystero) (signaling over public Nostr
-relays), then sync directly over encrypted WebRTC.
+It's a fully static site with no backend. Phones find each other through
+[Trystero](https://github.com/dmotz/trystero), which signals over public Nostr
+relays, then sync directly over encrypted WebRTC.
 
 ## How it plays
 
-- **Start a game**: pick 20 / 30 / 40 life, get a room code.
-- **1v1**: pick "1v1" when starting a game (or switch it in the ⋯ menu). Both totals sit at the top with − / + each, and every change to either total is listed underneath. No commander damage or commander tax in 1v1; poison still counts.
-- **Join**: type the code, or scan the QR from the host's phone (`#CODE` links join directly).
-- **Your panel**: tap left half −1, right half +1; hold for ±5 repeating.
-- **Commander damage**: the box under your life total has a chip per opponent; tap it to log damage from their commander (or each partner separately). It also comes off your life; 21 from any one commander is flagged as lethal.
-- **Opponents**: tap the left or right half of an opponent's card to change their life (their phone applies it, so totals never conflict).
-- **Log**: life history for everyone, grouping rapid taps and showing who made each change.
-- **Your look**: colour (presets or custom) and commander art per commander, saved on the phone in localStorage. A small thumbnail of the art is shared with the table.
-- **Partners**: pick "One" or "Partners" in the lobby or the ⋯ menu.
-- **↺**: reset the game (with confirmation). **⋯ menu**: commanders, look, leave.
-- Refreshing the page keeps your total; the screen stays awake during a game.
+### Starting and joining
+
+- **Join**: type the code, or scan the QR code on another player's phone. A
+  game link (`…#CODE`) opens that game directly. If you haven't entered a name
+  yet, you see only that game to join, and Enter after your name joins it.
+- **Create**: pick 20, 30 or 40 life (40 by default) and the mode, Commander or
+  1v1, then **Start a game**. Tap the code at the top to show the QR code and
+  invite link.
+- If nobody has started the game you joined (a mistyped code, or everyone
+  tapped Join), you're told so. You can still play there, and if the real game
+  turns up, it takes over.
+- Refreshing keeps your game, and the screen stays awake while you play. Add the
+  page to your home screen to use it like an app.
+
+### Your life total
+
+- Tap the left half for −1 and the right half for +1. Hold for ±5, repeating.
+- Each phone owns its total. When someone taps your card on their phone, your
+  phone makes the change, so totals never conflict.
+
+### Other players
+
+- Tap the left or right half of an opponent's card to change their life, and
+  hold for ±5.
+- A phone that's asleep stays on screen, dimmed, with its last total, Log and
+  art. Changes you make for it are queued and arrive when it wakes. Players who
+  aren't coming back can be removed from the ⋯ menu.
+
+### Commander
+
+- **Commander damage taken**: the card under your life has a tile for each
+  opponent, and for each partner separately. Tap the halves for ±1, hold for
+  ±5. Damage also comes off your life, and 21 from one commander is lethal.
+- **Commander damage dealt**: "⚔ My Commander's Damage" above the opponents
+  records damage your commander deals. It's sent to their phone like any other
+  change.
+- **Poison**: tap ☠ to start counting. Once anyone has had poison this game, the
+  counter stays visible. 10 is lethal.
+- **Commander tax**: +2 for each cast, tracked per partner.
+- **Partners**: choose One or Partners on the home page or in the ⋯ menu.
+
+### 1v1
+
+Pick 1v1 when creating the game, or switch modes in the ⋯ menu (this changes it
+for everyone). Both totals sit at the top, each with − and +, and every change
+to either total is listed underneath. 1v1 has no commander damage or tax, but
+poison still counts.
+
+### Table display
+
+A phone in the middle of the table that shows every seat, each turned to face
+its player. It isn't a player itself.
+
+- **Host on a table phone** (Create tab) starts a new game on it. **Join as
+  table display** (Join tab) adds it to a game that's already running.
+- Seats without a phone work like a one-device life counter, and phones see
+  them too.
+- **Seats**: tap two seats to swap them, ⟳ to turn one, ✎ to rename one, and
+  − / + to change how many there are (1 to 8).
+- The ⚔ ☠ button on a seat opens that player's commander damage, poison and
+  tax, turned to face them.
+
+### Dice, picks and breaks
+
+- **Dice**: coin, d4, d6, d8, d10, d12 or d20, plus a random opponent or a
+  random player. Before anyone's life has changed, a random player means "who
+  goes first". Every phone and the table show the same result at the same time.
+- **Breaks**: ⋯ → Take a break. Others can call you back once, and your phone
+  buzzes, beeps and, where allowed, shows a notification.
+
+### Log, revert and reset
+
+- **Log** shows every life change for everyone: who made it, and commander
+  damage by source. Quick taps are grouped.
+- **Revert**: tap any line in the Log to put the whole game back to just after
+  it. That covers everyone's life, commander damage, poison and tax. Later
+  changes stay in the Log, greyed out.
+- **↺ Reset** sends everyone back to the starting life. To undo it, tap a line
+  from before the reset in the Log to restore that game.
+
+### Your look
+
+Pick a colour (16 pastels, or any colour) and commander art. Search Scryfall
+for your commander, and tap the art to step through its other printings. The
+artist is credited. Other phones get only the image's address on Scryfall and
+load the picture from there.
+
+### Status at the top
+
+- **Green dot**: connected to other players. The number is how many are in
+  the game.
+- **"Waiting…"**: the network is fine and nobody else is here yet.
+- **"No connection"** (red): the phone is offline or can't reach the relays.
+  Your changes are kept and sent when you're back.
+- **Clock warning**: if this phone's clock is more than 5 seconds off, a banner
+  says so. Phones drop updates stamped too far in the future, so turn on
+  automatic date and time.
+
+## Privacy
+
+- There's no account and no server of ours holding game data. Totals travel
+  directly between the phones in a game. Anyone with the 4-letter code can join
+  that game.
+- Each phone saves its own games in the browser (localStorage). A game not
+  opened for 7 days is deleted the next time the app starts.
+- Commander search sends only the typed text to Scryfall. Requests are
+  throttled to Scryfall's limits.
+- The live site reports errors, logs and performance traces to
+  [Sentry](https://sentry.io). It sends no player names and no IP-based user,
+  and room codes are stripped from everything sent. Local copies, the demo
+  (`?demo`) and the automated tests (`?testroom`) send nothing. See `sentry.js`.
 
 ## Develop
 
-- **Demo**: `npm run demo` (or `scripts/demo.sh`) opens a 4-player demo on this Mac: a table-display window and a player window, phone-sized, side by side, reloading themselves whenever a file changes. Or open `?demo` / `?demo=table` in any browser.
+There's no build step for the app itself: `index.html` loads `app.js`, which
+loads the modules in `app/`.
 
-No build step for the app itself. Dependencies are vendored as ESM bundles in
-`vendor/`. To update them:
+| File | What it holds |
+|---|---|
+| `app/env.js` | Constants, storage, and the checks applied to anything another phone sends |
+| `app/sync.js` | Joining a game, publishing my state, resets, reverts, the clock check |
+| `app/queues.js` | Changes sent to other phones: queuing, retries, applying each once |
+| `app/peers.js` | Other phones' published state, including what's kept while they sleep |
+| `app/player.js`, `app/table.js` | The player's screen and the table display |
+| `app/lobby.js`, `app/menu.js`, `app/log.js`, `app/dice.js`, `app/art.js` | Home page, menu and share sheet, Log, dice, look and Scryfall |
+| `rules.js` | The counter rules (life, commander damage, poison, tax), shared with the demo |
+
+`HANDOFF.md` has the details: how syncing works, and what each past review
+found and fixed.
+
+### Run it
+
+```sh
+npm install        # once: test runner and vendoring tools
+npm run demo       # the demo on this Mac (below)
+npm run serve      # or a plain local server: http://localhost:8080
+```
+
+- **Demo**: `npm run demo` opens a 4-player demo: a table display and two
+  phones side by side, with the other two players simulated. The windows
+  reload whenever a file changes. Or open
+  http://127.0.0.1:8090/split.html for the table and both players in one page, or
+  `?demo` / `?demo=table` / `&busy` on any copy of the site.
+- **Real games from your own server**: other phones need the page over HTTPS.
+  Browsers only allow the encryption the connection uses (`crypto.subtle`), the
+  screen wake lock and notifications on HTTPS or localhost.
+
+### Test
+
+```sh
+npm test           # syntax check, then the Playwright suite (about a minute)
+npm run check      # syntax check only
+```
+
+- The tests drive several phones at once in your installed Chrome. They use
+  `?testroom`, which swaps the public relays for a local message bus on the
+  test server (`testroom.js`). It behaves like Trystero where it matters:
+  messages can arrive late or out of order, and a phone that drops off takes
+  its published state with it.
+- A Claude Code hook (`.claude/settings.json`) runs `npm test` before every
+  `git commit`. For commits made by hand, enable the same check with
+  `git config core.hooksPath .githooks`.
+
+### Vendored code
+
+Trystero and the QR code generator are vendored as ESM bundles in `vendor/`.
+To update them:
 
 ```sh
 npm install
 npm run vendor
-npm run serve   # http://localhost:8080
 ```
 
 ## Deploy
 
 Serve the repo root from GitHub Pages (Settings → Pages → Deploy from branch →
-`main` / root). `.nojekyll` is included.
+`main` / root). `.nojekyll` is included. The service worker (`sw.js`) exists
+only for call-back notifications on Android. It caches nothing, so a reload
+always gets the latest version.
+
+## Licence and credits
+
+MIT, see `LICENSE`. Bundled code and its licences are listed in
+`THIRD_PARTY_NOTICES.md`. Card data and art come from
+[Scryfall](https://scryfall.com); card art is copyright its artists and Wizards
+of the Coast. BioRhythm is unofficial Fan Content, not approved or endorsed by
+Wizards.

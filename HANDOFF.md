@@ -1,0 +1,193 @@
+# BioRhythm — handoff (2026-12-09)
+
+Read this first if you're a new Claude session picking up this project. It's everything needed to carry on without the earlier conversation.
+
+## What this is
+
+BioRhythm is a backend-free Magic: The Gathering Commander life counter. It's a static site (`index.html`, `app.js` plus the modules in `app/`, `rules.js`, `sentry.js`, `style.css`, `sw.js`). Each phone owns its own life total and syncs peer to peer over WebRTC through the vendored Trystero build in `vendor/trystero.js`, which signals over public Nostr relays. A phone can also be a **table display** that shows every seat. Features include a 1v1 ledger mode, commander damage (taken and dealt, partners), poison, tax, breaks with a call-back, dice and random picks, Log revert and reset-undo, and Scryfall commander art search.
+
+## Where things stand
+
+- **Git:** `main` on github.com/wmak/biorhythm has the initial commit (`314ca6a BioRhythm`) and, on top, one commit with all the 2026-12-09 work described below (committed and pushed on William's request). GitHub's canonical name is `BioRhythm`, so the Pages URL is likely https://wmak.github.io/BioRhythm/.
+- **Hosting:** GitHub Pages deploys from `main`, root folder. **Pushing to `main` republishes the live site, so always ask William before pushing.**
+- **npm:** this Mac's global npm config uses an internal Sentry mirror (`sfw.security.sentry.io`). Never commit a lockfile that references it. Regenerate it in a clean temp folder:
+  `cp package.json /tmp/x/ && cd /tmp/x && npm install --package-lock-only --registry=https://registry.npmjs.org/`, then copy `package-lock.json` back. Check with `grep -c sentry package-lock.json` (should print 0).
+- **Licensing:** `LICENSE` (MIT, William Mak) and `THIRD_PARTY_NOTICES.md` (Trystero, noble-secp256k1, qrcode-generator, Scryfall art note). The licence headers in `vendor/` are restored.
+
+## Poison and lag fixes
+
+The first fixes of 2026-12-09:
+
+1. **Poison could not go back to 0.** The poison tile hid itself when the last poison reached 0. Now, once anyone has had poison this game, it stays visible until a new game (`poisonEpoch` in `updatePoisonFlag`).
+2. **Life totals flickered on opponent taps under real latency.** The owner's new total and the request's reply could arrive in either order, so the screen either forgot a change or counted it twice.
+   - The owner now publishes `me.rids`, the request ids already included in its total.
+   - The sender keeps confirmed changes in `settled` until the owner's record lists their rid.
+   - `queuedFor(id)` skips in-transit changes the record already includes.
+3. **Test support:** `testroom.js` takes `?lat=N` to simulate latency (per-message-type FIFO lanes). New tests are in `tests/lag.spec.mjs`, and `tests/helpers.mjs` now accepts a `lat` option.
+
+## Fable network review: fixed
+
+All findings #1–#13 from the network review are fixed in the working tree. The proof tests now live in `tests/network.spec.mjs`, along with new tests. `npm test` runs 25 tests.
+
+- **#1 refresh wipes `game`:** a phone waits until it has heard the shared game state, or `GAME_GRACE_MS` (4 s) has passed, before writing it (`openRoom`, `markGameReady`). A brand-new game is ready at once.
+  - All writes go through `setGame(patch)`, which merges onto `gameBase()`: the live state, or the last one saved locally (`biorhythm:game:CODE`).
+  - Reverts now also travel in player records (`me.revert`).
+  - A phone that sees an older game written re-asserts its own.
+- **#2 tap before revert:** every request carries `rv`, the last revert its sender applied (`stamp()`). The owner applies a newer `rv` first, then refuses a request made before its own latest revert.
+- **#3:** `flushOps` returns if `ops.get(id) !== list` after the await.
+- **#4:** `nextStamp(cur)` = max(now, cur+1) for epochs, `ledgerAt` and `revert.at`. `saneStamp` refuses stamps more than a day in the future.
+- **#5/#6:** `onAdjustRequest` requires a 16-hex `rid`, a positive integer epoch, and a known `src`. Every shared write goes through `put()`, which logs failures.
+- **#7:** a sleeping player shows "?" and "asleep · restoring" after a restore.
+- **#8:** the table adopts a new epoch before applying its revert, and a revert needs an epoch.
+- **#9:** a request that arrives before `selfUserId` is known gets 'later'.
+- **#10:** `ridLog` keeps up to 25 rids per sender (`RIDS_PER_SENDER`), saved across refreshes. Raised from 10: an id that dropped out before the sender saw it was counted twice for up to 15 s.
+- **Instant display for every change (follow-up to #10):** `CHANGES` holds one pure rule per kind of change (life, cmd, poison, tax). The owner (`applyOp`), the table's own seats (`editSeatOp`) and the sender's display all use these rules.
+  - `unconfirmed(id)` lists every change I've sent that the owner's record doesn't include yet: settled, outbox, ops queue and pending.
+  - `project(id, p)` applies those changes to the record, and `allPlayers()` returns projected records, so every view shows changes at once (with `pend` and `queuedLife` for the "sending…" and "queued" hints).
+  - **To add a new kind of change:** add a rule to `CHANGES` and a check to `validChange`, then send it with `sendOp`. It gets instant display, queuing while asleep, retries and reset/revert handling for free.
+- **#11:** a `rejoining` flag; Leave during a rejoin wins.
+- **#12:**
+  - `safeArt` allows only data:image or cards.scryfall.io URLs in CSS.
+  - `cleanRec`, `listOf`, `histOf` and `allHists` sanitize other phones' records, Logs and seats.
+  - Not done: a room password.
+- **#13:**
+  - Shared `openRoom`/`closeRoom`, `peerOf()`, and one retry interval (idle when no room).
+  - The `inFlight` shim and the `typeof ops` guard are removed.
+  - `testroom.js` is now strict: `getSelf` answers after 300 ms, peerId ≠ userId, and `maxBytes` (default 16 KB) rejects `set`.
+
+Compatibility note: a phone on the old version sends no `rv`. If a revert has happened this game, its taps are refused, so everyone should update.
+
+## Adversarial review: fixed
+
+A second, read-only review looked for hostile and careless input. All of its findings are fixed, with tests in `tests/adversarial.spec.mjs`; `npm test` now runs 39 tests.
+
+- **H1:** a wild `game` epoch counts as none (`gameEpoch`), and Trystero `validate` functions on every shared state drop malformed values before the app sees them. `testroom.js` honours `validate` too.
+- **H2:** a phone can only deal commander damage from itself. The table can deal it for any player, or for one of its own published seats. `me.cmd` keeps at most 16 sources.
+- **H3:** `store.set` never throws (it returns whether it saved), and `publish` sends before saving.
+- **M1:** rolls and picks need `saneStamp(at)`, and are remembered per room (`seenKey`).
+- **M2:** each phone's Log keeps only entries with believable times, at most 90 (`histOf`).
+- **M3:** a table's Log rows must name one of its published seats (`e.seat`), or be its own events.
+- **M4:** `cleanRec` keeps only the fields the app uses. At most 8 others are shown (`OTHERS_MAX`) and 12 remembered (`KNOWN_MAX`).
+- **M5:** each sender gets a budget of 40 changes per 10 s (`spendBudget`); past it, the answer is 'later'.
+- **L1–L7:**
+  - Pick ids are always a list.
+  - `cleanText` strips control, zero-width and direction characters from names and Log text.
+  - Numbers are clamped (life −999..9999, poison and tax 0..99).
+  - Initials use the whole first character, so emoji work.
+  - The call-back check uses cleaned records.
+  - Table seats are taken only from table phones (`tableSeatsOf`).
+  - Other phones' art must be JPEG or PNG, at most 1024 px (header check in `safeArt`). My own art is trusted.
+  - Opening another game's link mid-game asks first, and keeps this game's saved state (`switchGame`).
+- **Also:** a change counts as confirmed once the owner's record lists its id, even if the reply was lost or late, so a slow connection no longer stalls the queue.
+
+Still open: anyone with the 4-letter code can join (a room password would fix this). Trystero record timestamps come from the sender, so a hostile peer can still win last-write-wins on `game` with a valid but newer value.
+
+## Other changes
+
+- The main mode is now called **Commander** (was Normal), and the default starting life is **40** (`DEFAULT_LIFE`). A phone that already saved a starting life keeps it.
+- `.claude/launch.json` has a `demo` entry (the demo server on 8090) for the browser pane.
+
+## Mobile style pass
+
+All in the "Mobile polish" block at the end of `style.css`; no markup or script changes.
+
+- Sheets use `width: 100%` (not `100vw`) and their rows no longer shrink, so a tall sheet scrolls instead of drawing rows over each other. Sheets are tighter on short screens (portrait under 700 px high, landscape under 480 px).
+- Dice grid columns can shrink (d8 was cut off at 320 px wide); on a landscape table phone the dice sit in one row, so the sheet fits with no scrolling.
+- The hidden colour input no longer widens the "Your look" sheet.
+- `#game .me` has a minimum height; the open counters card scrolls instead of crushing my life total on short phones.
+- Small controls (call back, table bar buttons, the two fold toggles, the seat ⚔ ☠ button) get a larger invisible touch area via `::after`.
+- Scroll bars are hidden only on desktop pointers (`hover: hover` and `pointer: fine`), which is what the demo runs in.
+
+## Demo uses the real rules
+
+- `rules.js` (new) holds the counter rules: `CHANGES`, `validChange`, `applyChange`, `countersOf`, `clamp`. `app.js` and `demo.js` both import it. It's also in `scripts/check-syntax.mjs`.
+- Demo bots no longer keep their own arithmetic. `botState` folds scripted events (`scriptOp`) and changes asked by other windows (`asked`, bus message `asked`) through `applyChange`, in time order, and logs them like a real phone.
+- The demo `request` refuses invalid changes, like `onAdjustRequest` does. The player window's scripted events go through `applyOp`.
+- `tests/demo.spec.mjs` covers this with a fixed clock, so the scripted game stands still.
+- Still demo-only: bots ignore resets, reverts and epochs, and a window opened late doesn't get earlier asked changes.
+
+## Bug pass: fixed
+
+Tests in `tests/rooms-and-table.spec.mjs`.
+
+- **A code nobody started:** after `GAME_GRACE_MS` with no game heard, phones and the table play in a stand-in game, `STANDIN_EPOCH` = 1. Any real game is newer and replaces it. Only a roll, revert or mode switch writes it to the shared state; `reassertGame` never does. A lone phone sees "Nobody has started game CODE yet".
+  - Joining a code nobody started is allowed on purpose (William, 2026-12-09). There's no server to say which games exist, and "no such game" looks the same as "everyone in it is asleep". A "Looking for game…" screen that blocks after ~10 s was offered and declined.
+- **Game link without a name:** the lobby shows only the Join card, titled "Join game CODE" (`lobbyByLink`). Enter after the name joins. "Start a new game instead" brings the New game card back.
+- **Table Log:** a reset or restore moves the table's rows to the previous game (`p`) under a reset line (`tableAdopt`); a revert greys later seat rows and adds a "reverted to" line.
+- **Rolls under clock skew:** a roll is stamped `nextStamp(max(rollSeen, firstSeen))`, so it's always newer than the last one seen.
+- **Phones next to a table:** the table counts as company in the status bar, the empty message names its seats, and the commander damage box has a tile per table seat (`allTableSeats`).
+- **Table invite sheet:** opens only for a brand-new table game, not on reload or rejoin.
+- **`isLocal`:** seat ids are `L` + digits. Trystero user ids are 22 letters and digits, so 1 in 62 also starts with "L"; that player used to vanish from the table.
+- **Test room:** shared-state writes are stamped after the value they replace, like Trystero's hybrid clock. `tapHalf`/`hold` retry a box read during a redraw (fixed the occasional `game.spec.mjs:24` failure).
+- **Sleeping phones keep their Log, art and seats:** Trystero deletes everything a phone published once it drops off. The app keeps the last value of `hist`, `art`, `role` and `tseats` per phone (`lastSeen`, saved as `biorhythm:peers:CODE`, at most 16 phones each; forgotten on bye or Remove). Read other phones' published state through `peerVal(name, id)` / `peerIds(name)` / `isTable(id)`, never `state.get(id)` directly. A sleeping player's Log from before a reset shows as the previous game.
+- **Art is sent as a Scryfall address only** (`artUrl`, `cards.scryfall.io`), not a picture. Art saved before addresses were kept is looked up once by name (`fillArtUrls`, through the throttled Scryfall queue; never in the demo or tests). The picture copies (`full`, `thumb`) stay on the phone for its own screen. Receivers still accept the small pictures older versions send (hence `maxBytes: 42000`).
+- **Clock warning:** at the start of a game (and when coming back to the app with the warning showing), the phone compares its clock with the web server's (`Date` header of a `HEAD manifest.webmanifest?clock=…`). More than 5 s off shows a banner (`#clock-warn`) saying fast or slow and to turn on automatic time: Trystero drops updates stamped more than 10 s in the future, so a fast phone isn't heard and a slow one doesn't hear others.
+- **Damage box race:** a table's seat list counts only once its role is known; the box now redraws when the role arrives too (they can come in either order).
+- **Test room realism:** a phone that drops off takes its per-user state with it (`_evict`, `has`), and per-user state carries a stamp so an older value never replaces a newer one (posts can arrive out of order). Tests in `tests/asleep-and-clock.spec.mjs`.
+- **Smaller items** (tests in `tests/housekeeping.spec.mjs`):
+  - **Old games are forgotten:** `biorhythm:rooms` records when each game was last used (`touchRoom`, called from `publish` and `saveTable`, at most once a minute). When the app starts, `forgetOldRooms` (`app/env.js`) deletes every `biorhythm:<kind>:<CODE>` key of a game unused for 7 days, except the game in the link and this phone's table game. Saves from before this started their 7 days on first load.
+  - **"No connection":** `networkDown()` (`app/sync.js`) is true when the browser is offline, or (real network only, after 8 s to connect) no Nostr relay socket is open (`getRelaySockets`). It's checked every 3 s and on online/offline events, and the screen redraws only when the answer changes. Players and the table then show "No connection" in red instead of "Waiting…" / "Scan to join".
+  - The reset dialog no longer says "can't be undone"; it points to the Log.
+  - Table Exit calls `screen.orientation.unlock()`.
+  - The test server runs with `--no-reload` (`playwright.config.mjs`), so editing files during `npm test` no longer reloads the pages under test. The demo still live-reloads.
+
+## Sentry
+
+- `sentry.js` (new, a plain script loaded in `index.html` before `app.js`) loads the Sentry browser SDK 11.25.0 from Sentry's CDN (tracing + logs bundle, with an integrity hash) and sets up errors, logs and tracing.
+- It's off on local servers, in the demo (`?demo`) and in tests (`?testroom`): the SDK isn't even loaded. Add `?sentry` to a local URL to try it (environment `development`).
+- Privacy: `sendDefaultPii` is false, no names are sent, and the room code (`#CODE`) is stripped from events, spans, logs and breadcrumbs. `tracePropagationTargets` is empty, so no tracing headers go to Scryfall or the relays.
+- The app talks to it through `window.obs` (`log`, `error`, `span`), which are no-ops when Sentry is off or blocked. Instrumented so far: failed state writes (`put`), each phone-to-phone change as an `adjust.request` span with its outcome (`askPeer`), "room opened" and "game state ready" logs with timing, and revert/restore logs. `console.warn` and `console.error` are captured as logs.
+- Not set: a `release`. Source maps aren't needed (nothing is minified).
+- The full test suite was not run after this change (William asked to skip it).
+
+## Home page and header
+
+- The home page is one card (`#start-card`) with two tabs: Join (`#join-toggle`, shown first) and Create (`#new-toggle`). The panels are `#join-card` and `#new-card`; `openCard('join' | 'new')` switches them. Tests open Create with the `openCreate` helper.
+- The tagline and the "Or scan the QR code" hint are removed.
+- A game link still shows only Join (the Create tab is hidden) with "Start a new game instead".
+- Player header: the room code keeps its natural width and the four buttons share the rest evenly.
+
+## Code layout: app.js is split into modules
+
+`app.js` is now a short entry (under 40 lines) that loads the parts in `app/`. Line numbers for `app.js` elsewhere in this file are from before the split: search by function name instead.
+
+| File | What it holds |
+|---|---|
+| `app/env.js` | Demo and test switches, constants, storage (`store`), `$`, `obs`, and the cleaners for other phones' text, colours and pictures. Imports nothing from the app. |
+| `app/input.js` | Touch helpers: `bindHold`, `bindSeg`, `tileTap`. |
+| `app/prefs.js` | What the phone remembers between games (`myName`, `myColor`, `myArt`, ...) and their setters. |
+| `app/peers.js` | Other phones' published state (`peerVal`, `lastSeen`), `known`, `cleanRec`, `allPlayers`. |
+| `app/sync.js` | The game: `openRoom`, `startGame`, `publish`, `redraw`, epochs, resets, `applyRevert`, `applyOp`, `onPlayerChange`, clock check, wake lock, `rejoin`. |
+| `app/queues.js` | Changes to other players: `pending`/`outbox`/`ops`, `project`, `flushPending`, `onAdjustRequest`. |
+| `app/lobby.js` | The home page and its tabs. |
+| `app/player.js` | The player's screen: `renderMe`, `renderOthers`, 1v1, counters, commander damage, breaks. |
+| `app/table.js` | The table display. |
+| `app/dice.js`, `app/log.js`, `app/menu.js`, `app/art.js` | Dice and picks; the Log and revert/restore; share sheet, menu and reset; the Look sheet and Scryfall. |
+
+Rules that keep this working:
+- **A module's `let` can only be assigned inside that module.** Other modules read it through the import (it stays live) and change it through a small function next to it, e.g. `setRoomCode`, `setKnown`, `setMyName`, `logTable`, `logMine`, `releaseWake`.
+- **The modules import each other in circles**, which is fine for functions but not for code that runs while the page loads. `env`, `input` and `prefs` import nothing from the rest, so they are always ready first. A helper another module calls at load time must be a `function` declaration (hoisted), not a `const` arrow.
+- **Redraw through `redraw()`** (in `sync.js`) after changing game state. It picks the table or the player screen. `renderTable`, `renderOthers` and `renderMe` are still called directly inside their own screen's module, and `publish()` still calls `renderMe()` only.
+- `scripts/check-syntax.mjs` checks every file in `app/`. To check imports and exports: `npx esbuild app.js --bundle --format=esm --outfile=/dev/null`.
+
+## How to run things
+
+- **Tests:** `npm test` runs `scripts/check-syntax.mjs` and then the Playwright suite (system Chrome, `channel: 'chrome'`, ~20 s, 17 tests).
+  - The tests use `?testroom`, which loads `testroom.js` and talks over the demo server's message bus (`scripts/demo-server.mjs` on port 8099). No public relays are involved.
+  - Note: `node --check app.js` on its own **doesn't** catch errors, because the file is treated as CommonJS. Use `npm run check`.
+- **Pre-commit:** `.claude/settings.json` has a PreToolUse hook on Bash that runs `scripts/precommit.sh` (npm test) before any `git commit` and blocks on failure. `.githooks/pre-commit` does the same for manual commits; enable it with `git config core.hooksPath .githooks`.
+- **Demo:**
+  - `npm run demo` (`scripts/demo.sh`) starts `scripts/demo-server.mjs` on 127.0.0.1:8090, with live reload and a bus linking the windows. It opens two Chrome app windows: the table at 844×390 and the player at 390×844.
+  - Side by side in one page: http://127.0.0.1:8090/split.html. Each iframe has its own storage via `?ns=`.
+  - URL options: `?demo` (player view), `?demo=table` (table view), `&busy` (shows every card state).
+  - The demo bots are in `demo.js`, with hard-coded Scryfall art URLs so no API calls are made.
+- **Screenshots:** if needed, `node scripts/shot.mjs <url> <out.png> [w] [h]`. Only save them when William asks.
+
+## William's preferences
+
+- OLED pure-black UI with pastel player colours and thin coloured outlines. Squarer buttons (`--btn-radius` 8px). One-tap controls: tap the left/right halves, hold for ±5.
+- Don't save screenshot files unless he asks. Check things visually in the browser pane or the demo instead.
+- Never navigate the browser tab he's watching (split.html). Test in a separate tab.
+- Respect Scryfall's API limits: autocomplete 10/s, `/cards/named` and `/cards/search` 2/s, and a 30 s back-off on 429. Images on cards.scryfall.io have no limit. Credit artists.
+- **Commits and pushes only on his explicit say-so in the current request.** A push to `main` updates the live site.
+- He reviews changes in the demo and likes short, plain-language reports.

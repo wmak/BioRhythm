@@ -1,0 +1,131 @@
+// BioRhythm: what every part of the app needs. The demo and test switches, constants, storage,
+// and the checks applied to anything another phone sends (text, colours, pictures).
+
+
+// Monitoring (sentry.js): safe no-ops when it's off, blocked or not loaded. Never pass names or room codes.
+export const obs = window.obs ?? {log() {}, error() {}, span: (_n, _a, fn) => fn()}
+
+// Demo mode: ?demo (player view) or ?demo=table (table display). Loaded only when asked for,
+// so normal games never touch it.
+export const DEMO = new URLSearchParams(location.search).get('demo')
+export const demo = DEMO === null ? null : await import('../demo.js')
+// Automated tests only (?testroom): a local stand-in for the network, see testroom.js
+export const testroom = new URLSearchParams(location.search).has('testroom') ? await import('../testroom.js') : null
+export const APP_ID = 'biorhythm.wmak.io'
+export const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ' // no I/O to avoid confusion with 1/0
+// Pastels: soft on pure black, still distinct as thin outlines and names
+export const COLORS = ['#f9e29c', '#f4a6a6', '#a8e6b0', '#a7c7f9', '#cdb4f6', '#f7b2d9', '#99e2d6', '#f6c89f']
+// Phones that kept one of the old default colours move to the pastel in the same place
+export const OLD_COLORS = ['#f5b942', '#ef5b5b', '#4ade80', '#60a5fa', '#c084fc', '#f472b6', '#2dd4bf', '#fb923c']
+export const HOLD_MS = 450
+export const HOLD_REPEAT_MS = 350
+export const HOLD_STEP = 5
+export const CMD_LETHAL = 21
+export const POISON_LETHAL = 10
+export const ART_FULL_PX = 900 // kept on this phone for my own panel
+export const ART_THUMB_PX = 220 // sent to other players
+export const ART_THUMB_MAX_CHARS = 20000 // the small copy kept on this phone (other phones get the Scryfall address)
+
+export const $ = id => document.getElementById(id)
+// In the demo, ?ns=… gives each frame of the split view its own storage (same origin)
+export const NS = demo ? new URLSearchParams(location.search).get('ns') : null
+export const key = k => NS ? `ns-${NS}|${k}` : k
+export const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem(key(k))) ?? d } catch { return d } },
+  // Never throws: a full storage must not stop the game (the value just isn't kept). Returns
+  // whether it was saved.
+  set: (k, v) => {
+    try { localStorage.setItem(key(k), JSON.stringify(v)); return true }
+    catch (err) { console.warn('storage full, not saved:', k, err); return false }
+  },
+  del: k => localStorage.removeItem(key(k))
+}
+// A demo starts clean each time (only its own frame's keys)
+if (demo) for (const k of Object.keys(localStorage)) if (k.includes(':DEMO') && (NS ? k.startsWith(`ns-${NS}|`) : !k.startsWith('ns-'))) localStorage.removeItem(k)
+
+// Every game leaves a few things on the phone (totals, Log, queued changes, ...), all under keys
+// ending in its code. A game not opened for ROOM_KEEP_MS is forgotten when the app starts, so old
+// games don't fill the phone's storage. biorhythm:rooms remembers when each game was last used.
+const ROOM_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+const ROOM_KEY = /^biorhythm:[A-Za-z]+:([A-Z]{4})$/
+const roomsSeen = () => { const r = store.get('biorhythm:rooms', {}); return r && typeof r === 'object' && !Array.isArray(r) ? r : {} }
+const touchedAt = {}
+// Called whenever a game is opened or saved (at most once a minute per game)
+export function touchRoom(code) {
+  if (!code || demo || Date.now() - (touchedAt[code] ?? 0) < 60000) return
+  touchedAt[code] = Date.now()
+  store.set('biorhythm:rooms', {...roomsSeen(), [code]: Date.now()})
+}
+function forgetOldRooms() {
+  if (demo) return
+  // Never the game being opened, nor the one this phone is the table for
+  const keep = new Set([location.hash.slice(1).toUpperCase(), store.get('biorhythm:tableRoom', null)])
+  const rooms = roomsSeen(), now = Date.now(), codes = new Set()
+  for (const k of Object.keys(localStorage)) { const m = k.match(ROOM_KEY); if (m) codes.add(m[1]) }
+  for (const code of codes) {
+    if (!Number.isFinite(rooms[code])) rooms[code] = now // saved before games were tracked: count from now
+    if (keep.has(code) || now - rooms[code] < ROOM_KEEP_MS) continue
+    for (const k of Object.keys(localStorage)) if (k.match(ROOM_KEY)?.[1] === code) localStorage.removeItem(k)
+    delete rooms[code]
+  }
+  for (const code of Object.keys(rooms)) if (!codes.has(code)) delete rooms[code]
+  store.set('biorhythm:rooms', rooms)
+}
+forgetOldRooms()
+
+// Commander names: short form ("Thrasios, Triton Hero" -> "Thrasios"), shared in each player's
+// record as cmdNames so others can label partners by name instead of A / B
+export const shortCmd = n => (n || '').split(/,| \/\/ /)[0].trim()
+// Commander art behind a commander damage tile (unnamed / no art stays black)
+// Art comes from other phones, so only image data (or, for the demo bots, Scryfall's image
+// server) ever goes into a CSS url(): anything else could break out of it. Another phone's
+// image must also be small: a tiny file can claim huge dimensions and stall decoding (L5).
+export const ART_PEER_MAX_PX = 1024
+export const artOk = new Map() // data URL -> whether its size is acceptable
+export function imageSize(u) {
+  const b = atob(u.slice(u.indexOf(',') + 1))
+  const at = i => b.charCodeAt(i)
+  if (b.startsWith('\x89PNG')) return [(at(16) << 24 | at(17) << 16 | at(18) << 8 | at(19)) >>> 0, (at(20) << 24 | at(21) << 16 | at(22) << 8 | at(23)) >>> 0]
+  if (at(0) === 0xff && at(1) === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (at(i) !== 0xff) return null
+      const m = at(i + 1)
+      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return [at(i + 7) << 8 | at(i + 8), at(i + 5) << 8 | at(i + 6)]
+      i += 2 + (at(i + 2) << 8 | at(i + 3))
+    }
+  }
+  return null
+}
+export function safeArt(u, own = false) {
+  if (typeof u !== 'string') return null
+  if (/^https:\/\/cards\.scryfall\.io\/[\w\-./?=&]+$/.test(u)) return u
+  if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(u)) return null
+  if (own) return u // made on this phone from a picture the user chose
+  if (u.length > 60000) return null
+  if (!artOk.has(u)) {
+    let ok = false
+    try { const wh = imageSize(u); ok = !!wh && wh[0] > 0 && wh[1] > 0 && wh[0] <= ART_PEER_MAX_PX && wh[1] <= ART_PEER_MAX_PX } catch {}
+    if (artOk.size > 50) artOk.clear()
+    artOk.set(u, ok)
+  }
+  return artOk.get(u) ? u : null
+}
+export function artBg(el, url, own = false) {
+  url = safeArt(url, own)
+  if (!url) return
+  el.style.backgroundImage = `linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,.35)), url(${url})`
+  el.classList.add('has-art')
+}
+// Text from other phones (names, Log lines): no control, zero-width or direction-changing
+// characters, and never longer than it needs to be
+export const cleanText = (s, max = 40) => typeof s === 'string'
+  ? s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, max) : ''
+export const listOfIds = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length <= 64).slice(0, 16) : []
+export const cleanColor = c => /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#9a93ad'
+// Lists other phones publish (their Log, the table's own seats): always a list of objects
+export const listOf = v => Array.isArray(v) ? v.filter(e => e && typeof e === 'object' && !Array.isArray(e)) : []
+// A phone's Log: only entries with a believable time, and only so many per phone, so one phone
+// can't push everyone else's out of the Log (M2)
+export const HIST_PEER_MAX = 90
+
+export const DEFAULT_LIFE = 40 // Commander

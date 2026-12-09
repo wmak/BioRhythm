@@ -1,12 +1,13 @@
 // Fails fast if any browser module has a syntax error (node --check treats .js as CommonJS here,
 // so each file is checked as an ES module copy).
-import {copyFileSync, mkdtempSync} from 'node:fs'
+import {copyFileSync, mkdtempSync, readdirSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const dir = mkdtempSync(join(tmpdir(), 'bio-syntax-'))
 let bad = 0
-for (const f of ['app.js', 'demo.js', 'testroom.js', 'sw.js', 'scripts/demo-server.mjs', 'scripts/shot.mjs']) {
+const parts = readdirSync('app').filter(f => f.endsWith('.js')).map(f => 'app/' + f)
+for (const f of ['app.js', ...parts, 'rules.js', 'sentry.js', 'demo.js', 'testroom.js', 'sw.js', 'scripts/demo-server.mjs', 'scripts/shot.mjs']) {
   const copy = join(dir, f.replace(/\//g, '_').replace(/\.js$/, '.mjs'))
   copyFileSync(f, copy)
   try { execFileSync(process.execPath, ['--check', copy], {stdio: 'pipe'}) }
