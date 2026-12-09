@@ -71,6 +71,22 @@ test('the reset dialog says how to undo a reset', async ({browser}) => {
   await expect(a.locator('#reset-sheet .hint')).not.toHaveText(/can't be undone/)
 })
 
+test('the home page says so when an ad blocker stops crash reports', async ({browser}) => {
+  // ?sentry turns Sentry on locally; nothing reaches Sentry: its script is blocked here, as a
+  // blocker would, so the SDK never loads
+  const a = await phone(browser, 'Ann')
+  await a.context().route('https://browser.sentry-cdn.com/**', r => r.abort('blockedbyclient'))
+  await a.context().route('https://*.sentry.io/**', r => r.abort('blockedbyclient'))
+  await a.goto('/?sentry')
+  await expect(a.locator('#obs-note')).toBeVisible()
+  await expect(a.locator('#obs-note')).toHaveText(/ad blocker/)
+  // Where Sentry is off (local copies, the demo, tests) there's nothing to block and no note
+  const b = await phone(browser, 'Ben')
+  await b.goto('/')
+  await expect(b.locator('#join')).toBeVisible()
+  await expect(b.locator('#obs-note')).toBeHidden()
+})
+
 test('the test server never live-reloads the pages under test', async ({request}) => {
   const html = await (await request.get('/')).text()
   expect(html).not.toContain('__livereload')

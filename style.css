@@ -944,3 +944,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* ---------- No connection (offline, or no relay reachable) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
 .status-text.down { color: var(--danger); }
+
+/* ---------- Home page: crash reports blocked (small, out of the way) ---------- */
+.obs-note { font-size: 12px; margin-top: 4px; opacity: .8; }
+.obs-note[hidden] { display: none; }

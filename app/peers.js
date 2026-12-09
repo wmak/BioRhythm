@@ -1,7 +1,7 @@
 // Other players: what each phone has published (remembered while it sleeps), cleaned before use,
 // and the list of everyone in the game.
 import {clamp} from '../rules.js'
-import {$, DEFAULT_LIFE, HIST_PEER_MAX, cleanColor, cleanText, listOf, shortCmd, store} from './env.js'
+import {$, DEFAULT_LIFE, HIST_PEER_MAX, cleanColor, cleanText, listOf, ms, shortCmd, store} from './env.js'
 import {myArt} from './prefs.js'
 import {RIDS_MAX, RID_RE, forgetQueues, project} from './queues.js'
 import {FUTURE_MS, art, cleanRestore, cleanRevert, game, hist, me, okLife, players, redraw, role, room, roomCode, saneStamp, selfUserId, tseats} from './sync.js'
@@ -30,7 +30,7 @@ export function rememberPeer(name, v, ctx) {
   else if (seen[id] !== undefined || Object.keys(seen).length < PEERS_SEEN_MAX) seen[id] = v
   else return
   clearTimeout(lastSeenTimer)
-  lastSeenTimer = setTimeout(() => { if (roomCode) store.set(lastSeenKey(), lastSeen) }, 1000)
+  lastSeenTimer = setTimeout(() => { if (roomCode) store.set(lastSeenKey(), lastSeen) }, ms(1000))
 }
 export function forgetPeer(id) {
   for (const n of PEER_STATES) delete lastSeen[n][id]

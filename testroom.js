@@ -12,9 +12,13 @@
 // given) fails with a rejected promise and isn't sent. A `validate` option works like
 // Trystero's: a value that fails it is refused on set and dropped when received.
 
-const POLL_MS = 500
-const GONE_MS = 2000
-const SELF_DELAY_MS = 300
+// The app's waiting timers run this many times faster in tests (see SPEED in app/env.js); this
+// stand-in network's timers follow suit. ?speed=N overrides it.
+export const DEFAULT_SPEED = 5
+const SPEED = Math.max(1, +(new URLSearchParams(location.search).get('speed') ?? DEFAULT_SPEED) || 1)
+const POLL_MS = Math.round(500 / SPEED)
+const GONE_MS = Math.round(2000 / SPEED)
+const SELF_DELAY_MS = Math.round(300 / SPEED)
 const DEFAULT_MAX_BYTES = 16 * 1024
 const peerId = userId => 'peer-' + userId
 const safe = (fn, v) => { try { return !!fn(v) } catch { return false } }

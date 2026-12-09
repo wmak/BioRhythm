@@ -1,6 +1,6 @@
 // Dice, coin flips and random picks (including who goes first), shown on every phone at once.
 import {clamp} from '../rules.js'
-import {$, cleanColor, cleanText, listOfIds, store} from './env.js'
+import {$, cleanColor, cleanText, listOfIds, ms, store} from './env.js'
 import {allHists, allPlayers, allTableSeats, isObj} from './peers.js'
 import {game, hist, logMine, me, nextStamp, publish, put, roomCode, saneStamp, selfUserId, setGame} from './sync.js'
 import {locals, logTable, seats, tableEvents, tableMode} from './table.js'
@@ -118,8 +118,8 @@ export function showRoll(roll) {
     v.textContent = roll.result
     box.classList.add('done')
     navigator.vibrate?.(30)
-  }, 650)
-  showRoll.timer = setTimeout(() => { box.hidden = true }, 3200)
+  }, ms(650))
+  showRoll.timer = setTimeout(() => { box.hidden = true }, ms(3200))
 }
 $('roll-show').onclick = () => { $('roll-show').hidden = true }
 for (const b of document.querySelectorAll('#rng-dice button[data-sides]')) b.onclick = () => rollDie(+b.dataset.sides)
@@ -170,13 +170,13 @@ export function showFirst(first) {
     $('roll-by').textContent = first.label === 'goes first' ? 'goes first' : `picked by ${first.by}`
     box.hidden = false; box.classList.add('done')
     clearTimeout(showRoll.timer)
-    showRoll.timer = setTimeout(() => { box.hidden = true; $('roll-v').style.color = '' }, 3200)
+    showRoll.timer = setTimeout(() => { box.hidden = true; $('roll-v').style.color = '' }, ms(3200))
     return
   }
   const ids = (first.ids?.length ? first.ids : [first.id]).filter(id => firstEl(id))
   if (!ids.length) return
   // About 1.8s: quick steps that slow down, ending on the winner
-  const delays = [70, 70, 75, 80, 90, 100, 115, 130, 150, 175, 205, 240, 280]
+  const delays = [70, 70, 75, 80, 90, 100, 115, 130, 150, 175, 205, 240, 280].map(ms)
   const winAt = ids.indexOf(first.id)
   const total = delays.length
   const start = ((winAt - total) % ids.length + ids.length) % ids.length
@@ -184,16 +184,16 @@ export function showFirst(first) {
   let step = 0
   const next = () => {
     // A window in the background runs its timers slowly; never let the reveal run late
-    if (step < total && Date.now() - first.at > 1900) step = total
+    if (step < total && Date.now() - first.at > ms(1900)) step = total
     if (step < total) {
       firstMark = {hi: ids[(start + step) % ids.length]}
       applyFirstMarks()
       showFirst.timer = setTimeout(next, delays[step++])
     } else {
-      firstMark = {win: first.id, label: first.label || 'goes first', until: Date.now() + 3200}
+      firstMark = {win: first.id, label: first.label || 'goes first', until: Date.now() + ms(3200)}
       applyFirstMarks()
       navigator.vibrate?.([40, 60, 40])
-      showFirst.timer = setTimeout(() => { firstMark = null; applyFirstMarks() }, 3300)
+      showFirst.timer = setTimeout(() => { firstMark = null; applyFirstMarks() }, ms(3300))
     }
   }
   next()

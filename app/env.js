@@ -11,6 +11,11 @@ export const DEMO = new URLSearchParams(location.search).get('demo')
 export const demo = DEMO === null ? null : await import('../demo.js')
 // Automated tests only (?testroom): a local stand-in for the network, see testroom.js
 export const testroom = new URLSearchParams(location.search).has('testroom') ? await import('../testroom.js') : null
+// Tests only: timers that just wait (grace periods, retries, Log grouping, animations) run SPEED
+// times faster under ?testroom, so the suite takes seconds instead of a minute. Touch timings
+// (hold for ±5) stay real. ?speed=1 runs a test page at real speed. Real games are never scaled.
+export const SPEED = testroom ? Math.max(1, +(new URLSearchParams(location.search).get('speed') ?? testroom.DEFAULT_SPEED) || 1) : 1
+export const ms = n => Math.round(n / SPEED)
 export const APP_ID = 'biorhythm.wmak.io'
 export const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ' // no I/O to avoid confusion with 1/0
 // Pastels: soft on pure black, still distinct as thin outlines and names

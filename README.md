@@ -122,6 +122,8 @@ load the picture from there.
   [Sentry](https://sentry.io). It sends no player names and no IP-based user,
   and room codes are stripped from everything sent. Local copies, the demo
   (`?demo`) and the automated tests (`?testroom`) send nothing. See `sentry.js`.
+  If an ad blocker stops these reports, the home page shows a small note; the
+  app works the same either way.
 
 ## Develop
 

@@ -138,6 +138,7 @@ Tests in `tests/rooms-and-table.spec.mjs`.
 - Privacy: `sendDefaultPii` is false, no names are sent, and the room code (`#CODE`) is stripped from events, spans, logs and breadcrumbs. `tracePropagationTargets` is empty, so no tracing headers go to Scryfall or the relays.
 - The app talks to it through `window.obs` (`log`, `error`, `span`), which are no-ops when Sentry is off or blocked. Instrumented so far: failed state writes (`put`), each phone-to-phone change as an `adjust.request` span with its outcome (`askPeer`), "room opened" and "game state ready" logs with timing, and revert/restore logs. `console.warn` and `console.error` are captured as logs.
 - Not set: a `release`. Source maps aren't needed (nothing is minified).
+- **Blocked by an ad blocker:** `window.obs.blocked` becomes true (and `obs-blocked` fires on window) when the SDK script fails or loads empty, or when a no-cors `HEAD` to the DSN's envelope address fails after init. Never while offline. The home page then shows a small note (`#obs-note`, `app/lobby.js`). Tested with the script blocked (`tests/housekeeping.spec.mjs`); the reports-blocked case was checked once against the real SDK with all of `*.sentry.io` blocked.
 - The full test suite was not run after this change (William asked to skip it).
 
 ## Home page and header

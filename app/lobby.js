@@ -100,6 +100,12 @@ $('join').onclick = () => {
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click() })
 // Opened from a game link without a name yet: show only the Join card, with that game's code,
 // so a new player can't start a different game by mistake. Enter after the name joins.
+// An ad blocker stops Sentry: say so, quietly, on the home page (sentry.js finds out, maybe
+// before this module has loaded, so check the flag as well as listening)
+const showObsNote = () => { $('obs-note').hidden = !window.obs?.blocked }
+showObsNote()
+window.addEventListener('obs-blocked', showObsNote)
+
 export function lobbyByLink(code) {
   $('lobby').classList.toggle('by-link', !!code)
   $('join-title').textContent = code ? `Join game ${code}` : 'Join'

@@ -27,8 +27,15 @@
     // Times fn (sync or async) as a span and returns what it returns
     span: (name, attrs, fn) => S ? S.startSpan({name, op: attrs?.op ?? 'function', attributes: attrs}, fn) : fn(),
   }
-  window.obs = {enabled: on, ...api}
+  // blocked: Sentry is on here but an ad blocker stops it (the home page says so; 'obs-blocked'
+  // is dispatched on window when that's found out)
+  window.obs = {enabled: on, blocked: false, ...api}
   if (!on) return
+  const blockedNow = () => {
+    if (window.obs.blocked || navigator.onLine === false) return // offline isn't an ad blocker
+    window.obs.blocked = true
+    dispatchEvent(new Event('obs-blocked'))
+  }
 
   // Errors that happen before the SDK arrives
   const early = e => later('error', e.error ?? e.reason ?? new Error(String(e.message ?? 'unknown error')), {early: true})
@@ -58,7 +65,7 @@
   tag.crossOrigin = 'anonymous'
   tag.onload = () => {
     const Sentry = window.Sentry
-    if (!Sentry) return
+    if (!Sentry) { blockedNow(); return } // some blockers swap the script for an empty one
     Sentry.init({
       dsn: DSN,
       environment: local ? 'development' : 'production',
@@ -86,7 +93,12 @@
     removeEventListener('unhandledrejection', early)
     S = Sentry
     for (const [kind, ...args] of waiting.splice(0)) api[kind](...args)
+    // Many blockers let the script load but stop the reports. One tiny request to where reports go
+    // (no-cors, no body, sends nothing) fails outright when a blocker stops it.
+    const dsn = new URL(DSN)
+    fetch(`${dsn.origin}/api${dsn.pathname}/envelope/`, {method: 'HEAD', mode: 'no-cors', cache: 'no-store', credentials: 'omit'}).catch(blockedNow)
   }
-  tag.onerror = () => { waiting.length = 0 } // blocked (e.g. by an ad blocker): the game carries on without it
+  // Blocked (e.g. by an ad blocker): the game carries on without it
+  tag.onerror = () => { waiting.length = 0; blockedNow() }
   document.head.append(tag)
 })()
