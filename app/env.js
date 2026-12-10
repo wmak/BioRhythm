@@ -9,15 +9,28 @@ export const obs = window.obs ?? {log() {}, error() {}, span: (_n, _a, fn) => fn
 // so normal games never touch it.
 export const DEMO = new URLSearchParams(location.search).get('demo')
 export const demo = DEMO === null ? null : await import('../demo.js')
-// Automated tests only (?testroom): a local stand-in for the network, see testroom.js
-export const testroom = new URLSearchParams(location.search).has('testroom') ? await import('../testroom.js') : null
+// Automated tests only (?testroom): test hooks in the server connection (app/serverroom.js) and
+// faster timers. The tests run against the local demo server's copy of the sync server.
+export const testroom = new URLSearchParams(location.search).has('testroom') ? {DEFAULT_SPEED: 10} : null
 // Tests only: timers that just wait (grace periods, retries, Log grouping, animations) run SPEED
 // times faster under ?testroom, so the suite takes seconds instead of a minute. Touch timings
 // (hold for ±5) stay real. ?speed=1 runs a test page at real speed. Real games are never scaled.
 export const SPEED = testroom ? Math.max(1, +(new URLSearchParams(location.search).get('speed') ?? testroom.DEFAULT_SPEED) || 1) : 1
 export const ms = n => Math.round(n / SPEED)
 export const APP_ID = 'biorhythm.wmak.io'
-export const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ' // no I/O to avoid confusion with 1/0
+// Game codes: 6 characters from 31, with look-alikes left out (no 0/O, 1/I/L). About 890 million
+// codes; the server only lets a phone join a game someone created, and limits guessing.
+export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+export const CODE_LEN = 6
+// Shown in two halves, K7Q-M3X, and typed with or without the dash
+export const showCode = code => code && code.length === CODE_LEN ? code.slice(0, 3) + '-' + code.slice(3) : code ?? ''
+// The sync server (server/worker.js). A page served from this machine uses the local demo
+// server's copy instead (scripts/demo-server.mjs), and only there can ?sync= point elsewhere:
+// on the real site a link could otherwise send a game to anyone's server.
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+export const SYNC_URL = LOCAL
+  ? new URLSearchParams(location.search).get('sync') || `ws://${location.host}`
+  : 'wss://biorhythm-sync.dry-hall-a8a7.workers.dev'
 // Pastels: soft on pure black, still distinct as thin outlines and names
 export const COLORS = ['#f9e29c', '#f4a6a6', '#a8e6b0', '#a7c7f9', '#cdb4f6', '#f7b2d9', '#99e2d6', '#f6c89f']
 // Phones that kept one of the old default colours move to the pastel in the same place
@@ -52,7 +65,7 @@ if (demo) for (const k of Object.keys(localStorage)) if (k.includes(':DEMO') && 
 // ending in its code. A game not opened for ROOM_KEEP_MS is forgotten when the app starts, so old
 // games don't fill the phone's storage. biorhythm:rooms remembers when each game was last used.
 const ROOM_KEEP_MS = 7 * 24 * 60 * 60 * 1000
-const ROOM_KEY = /^biorhythm:[A-Za-z]+:([A-Z]{4})$/
+const ROOM_KEY = /^biorhythm:[A-Za-z]+:([A-Z0-9]{4,6})$/
 const roomsSeen = () => { const r = store.get('biorhythm:rooms', {}); return r && typeof r === 'object' && !Array.isArray(r) ? r : {} }
 const touchedAt = {}
 // Called whenever a game is opened or saved (at most once a minute per game)

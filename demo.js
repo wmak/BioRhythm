@@ -101,7 +101,7 @@ function botState(bot, events, names, asked = []) {
   return {p, hist: hist.slice(-60)}
 }
 
-// A stand-in for Trystero's room with the same calls the app makes.
+// A stand-in for the sync server's room (app/serverroom.js) with the same calls the app makes.
 // asTable: the table window simulates every seat (human seats too, until their window opens).
 // busy: show every card state at once (a bot on a break, Tobias's phone asleep) for checking layouts
 export function demoJoinRoom({asTable, busy = false}) {

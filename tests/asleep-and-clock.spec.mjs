@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test'
 import {phone, host, join, myLife, card, tapHalf, openCreate, wait} from './helpers.mjs'
 
-// Trystero forgets a phone's published state when it drops off (testroom.js does the same), so
+// The room forgets a phone's published state when it drops off, so
 // the app keeps the last values it saw. And a phone whose clock is far off is told so.
 
 // A 1×1 PNG, served in place of Scryfall's image server so the tests never leave this machine

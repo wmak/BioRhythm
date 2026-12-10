@@ -1,9 +1,9 @@
 {
   "name": "biorhythm",
   "version": "1.0.0",
-  "description": "Static P2P life counter",
+  "description": "Shared life counter for Magic: The Gathering Commander",
   "scripts": {
-    "vendor": "esbuild --bundle --format=esm --minify --outfile=vendor/trystero.js node_modules/trystero/dist/index.mjs && esbuild --bundle --format=esm --minify --outfile=vendor/qrcode.js scripts/qr-entry.js",
+    "vendor": "esbuild --bundle --format=esm --minify --outfile=vendor/qrcode.js scripts/qr-entry.js",
     "serve": "python3 -m http.server 8080",
     "demo": "bash scripts/demo.sh",
     "check": "node scripts/check-syntax.mjs",
@@ -13,8 +13,7 @@
   "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",
-    "qrcode-generator": "^2.0.4",
-    "trystero": "^0.27.0"
+    "qrcode-generator": "^2.0.4"
   },
   "private": true,
   "devDependencies": {

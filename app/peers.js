@@ -7,7 +7,7 @@ import {RIDS_MAX, RID_RE, forgetQueues, project} from './queues.js'
 import {FUTURE_MS, art, cleanRestore, cleanRevert, game, hist, me, okLife, players, queued, redraw, role, room, roomCode, saneStamp, selfUserId, tseats} from './sync.js'
 import {isLocal, tableGame} from './table.js'
 
-// Trystero forgets everything a phone published (its Log, art, role, the table's seats) as soon
+// The room forgets everything a phone published (its Log, art, role, the table's seats) as soon
 // as that phone drops off, e.g. when it sleeps. So the last value seen from each phone is kept,
 // per room and across refreshes, like `known` keeps player records, until it leaves for good.
 export const PEER_STATES = ['hist', 'art', 'role', 'tseats', 'queued']

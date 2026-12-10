@@ -1,10 +1,64 @@
-# BioRhythm — handoff (2026-12-09)
+# BioRhythm — handoff (2026-12-10)
 
 Read this first if you're a new Claude session picking up this project. It's everything needed to carry on without the earlier conversation.
 
 ## What this is
 
-BioRhythm is a backend-free Magic: The Gathering Commander life counter. It's a static site (`index.html`, `app.js` plus the modules in `app/`, `rules.js`, `sentry.js`, `style.css`, `sw.js`). Each phone owns its own life total and syncs peer to peer over WebRTC through the vendored Trystero build in `vendor/trystero.js`, which signals over public Nostr relays. A phone can also be a **table display** that shows every seat. Features include a 1v1 ledger mode, commander damage (taken and dealt, partners), poison, tax, breaks with a call-back, dice and random picks, Log revert and reset-undo, and Scryfall commander art search.
+BioRhythm is a Magic: The Gathering Commander life counter. It's a static site (`index.html`, `app.js` plus the modules in `app/`, `rules.js`, `sentry.js`, `style.css`, `sw.js`). Each phone owns its own life total and syncs through a small sync server: one WebSocket per phone to a Cloudflare Worker with one Durable Object per game (`server/`). Until 2026-12-10 it was peer to peer (Trystero over WebRTC); that's gone, and older sections below describe it. A phone can also be a **table display** that shows every seat. Features include a 1v1 ledger mode, commander damage (taken and dealt, partners), poison, tax, breaks with a call-back, dice and random picks, Log revert and reset-undo, and Scryfall commander art search.
+
+## Sync server (branch `server-sync`, 2026-12-10): read this first
+
+William decided to move sync to a server and remove peer-to-peer in the same change, with no fallback. Built on branch `server-sync`, not yet merged or deployed. **The live site must not switch until the Worker is deployed and two real phones (one on mobile data, one on office Wi-Fi) have played a game through it.**
+
+- **`server/room-core.js`:** the room, as plain JS shared by the Worker and the local test server. It holds:
+  - shared states, stamped by the server (`max(now, last+1)`);
+  - each connected player's own states, dropped when they disconnect (as Trystero did; the app still remembers sleeping players itself);
+  - actions, and requests and replies addressed by user id.
+
+  It also enforces message size and a per-connection budget.
+- **Ids:** each browser keeps a random secret (`biorhythm:secret`), and the user id is base62(SHA-256(secret)), 22 characters. The server and phone work it out the same way. The test server alone trusts a claimed `uid` (`?uid=`, `testroom:uid`).
+- **Only creating makes a room.** The phone that starts a game connects with `create`. Joining a code nobody created gets `nogame`, and the app shows "No game K7Q-M3X" on the home page (`roomMissing` in `app/sync.js`). `taken` is for a new game whose code is in use. The stand-in game code (`STANDIN_EPOCH`) is still there but no longer reachable through the server; remove it later.
+- **Codes:** 6 characters from 31 (no 0/O, 1/I/L), shown `K7Q-M3X` (`CODE_CHARS`, `CODE_LEN`, `showCode` in `app/env.js`; `randomCode`, `cleanCode` in `app/lobby.js`). Typing adds the dash.
+- **`app/serverroom.js`:** the phone side, with the same room interface the app always used. It:
+  - reconnects with backoff (1, 2, 5, 10 s), and at once on `online` and when the screen comes back;
+  - pings every 20 s;
+  - takes a full `welcome` snapshot on every (re)connect;
+  - resends its own states, and any shared write the server hadn't confirmed;
+  - after 2 s without a connection, treats the others as gone.
+
+  Test hooks behind `?testroom`: `?lat`, `__offline`, `__dropReplies`.
+- **`server/worker.js`:**
+  - routes `/room/CODE` to the `Room` Durable Object (SQLite-backed, hibernating WebSockets, `ping`/`pong` answered without waking it);
+  - checks `ALLOWED_ORIGINS`;
+  - runs a per-IP `Limiter`: 10 unknown codes a minute, then 10 minutes blocked, and 20 new games an hour;
+  - sets an alarm every minute while phones are connected, closing ones silent for 75 s, and deletes the room 24 h after its last activity.
+- **Local:** `scripts/demo-server.mjs` serves rooms at `ws://<host>/room/CODE` with the same room code (`scripts/ws-server.mjs` is a minimal WebSocket server, so there are no new packages). A page served from localhost uses it automatically (`SYNC_URL` in `app/env.js`). `?sync=` works only on local pages.
+- **Removed:** `vendor/trystero.js`, the `trystero` package (lockfile edited by hand, no mirror URLs), `app/relay.js`, `turn.js`, the relay UI and `~relay` links (old links still open; the part after `~` is ignored), `testroom.js`, `tests/relay.spec.mjs`, and the Trystero and noble notices. `shareRelay` is now `greet` (it sends the "who left" list).
+- **Tests:**
+  - All 73 pass in Chromium and in Firefox.
+  - A hostile phone is now a real connection to the room (`inject` in `tests/helpers.mjs`). The old bus injection silently did nothing.
+  - The two tests for "a code nobody started still works" became tests of the new rule: "No game …", and a joiner getting the real game from the server while the host sleeps.
+- **Version check (asked for by the bug-pass session, on William's request):**
+  - The phone's `hello` carries `pv` (`PROTOCOL_VERSION` in `app/serverroom.js`). The server refuses anything below `MIN_PV` (`server/room-core.js`) with `outdated`, and a hello with no `pv` counts as too old.
+  - The phone then shows "New version — tap to refresh" (`#update-banner`, `outdated()` in `app/sync.js`). It reloads by itself only when nothing is waiting to be sent (`pending`, `ops`, `deltaSum` all empty), checking every second; otherwise it waits for the tap.
+  - **Deploy order for an incompatible change:** server first, still accepting the old `pv`; then the app; raise `MIN_PV` only once the app is live. Bump `pv` whenever a state or message changes shape in a way old code can't read.
+  - **A server deploy drops every socket at once.** Phones reconnect and take a fresh `welcome`; `tests/server.spec.mjs` covers it through `POST /__demo/drop-all?room=CODE` on the local server, and covers the outdated reload with `?pv=0`.
+  - **Stored data:** a room's `meta` has `schema` (`SCHEMA` in room-core). `upgrade()` runs on every hello, before the room is read, and is where a migration goes. Read stored values tolerantly (missing fields get defaults); never assume a stored room was written by the current code.
+- **Bug pass, 2026-12-10 (after the first deploy, so the live Worker needs a redeploy):**
+  - **Worker, "no such table: kv":** deleting an empty or expired room (`deleteAll`) drops the table too, and the same object can be used again before Cloudflare unloads it; every connection then failed with a 500. `ensure()` now runs on every connection and alarm. Found by running the Worker locally (`npx wrangler dev`), which works without a login and is worth doing after any `server/` change.
+  - **Worker alarm:** a new connection no longer pushes the one-minute sweep back.
+  - **Two tabs of one browser in the same game** (same secret, same id) kicked each other off once a second for ever. A connection closed with 4000 ("replaced") now doesn't reconnect until that tab is looked at again (`wake`). Tested in `tests/server.spec.mjs`.
+  - **Waking with a dead connection:** on `visibilitychange`/`online` the phone pings, and reconnects if nothing answers in 4 s, instead of waiting up to 20 s for the heartbeat to notice.
+  - Known and left: the per-IP block for guessing codes also blocks that IP's reconnects to real games for 10 minutes (shared mobile IPs). Free-plan limits to know: about 100,000 storage row writes a day; a tap is a few.
+- **Deploys are automatic** (added by the bug-pass session at William's request): `.githooks/pre-push` deploys the Worker before any push to `main` that changes `server/`, from the commit being pushed (`scripts/deploy-worker.sh`), and stops the push if the deploy fails. So the Worker is live before Pages republishes. `SKIP_WORKER_DEPLOY=1 git push` skips it once. An incompatible change still needs the two-step `MIN_PV` release above.
+- **To deploy (by hand):**
+  1. `cd server && npx wrangler login && npx wrangler deploy` (William's Cloudflare login).
+  2. `SYNC_URL` in `app/env.js` is the deployed address, `wss://biorhythm-sync.dry-hall-a8a7.workers.dev` (deployed 2026-12-10 by the bug-pass session at William's request).
+  3. Check `ALLOWED_ORIGINS` (`https://wmak.github.io`).
+- **Next, once it's proven (was "Phase 2"):** the server keeps sleeping players' states and holds requests for them, and keeps goodbyes. That removes the `lastSeen` memory, `relayQueued`, the shared `queued` state, and the `gone` lists. Then:
+  - "Catching up…" can end on the server's `welcome`, which it doesn't now, because a sleeping player's record isn't on the server yet;
+  - game epochs and reverts move to server time;
+  - the clock banner goes.
 
 ## Where things stand
 
@@ -226,3 +280,9 @@ Rules that keep this working:
 - The table says goodbye on exit too, so phones drop its seats. Values from a gone id are ignored at once (`peerVal`, `peerIds`, `allPlayers`), even while their connection lingers. A table that comes back clears its entry (role counts as seen live).
 - Menu "Remove X" now uses `removePlayer`, which marks them gone and sends it to everyone. If they really come back, they show up again.
 - Tests: `tests/absent-senders.spec.mjs`.
+
+## Catching up
+- After opening a game (`openRoom`) or waking (hidden 5 s+), `startCatchingUp()` (sync.js) holds changes to other players: `sendAdjust`/`sendOp` return false and call `heldTap()` (vibrate, status flashes yellow). It ends on the first player/role state from another device, or after `CATCHUP_MS` (2.5 s) if nobody is there. My own life and the table's own seats are never held.
+- While it lasts: `body.catching-up` dims opponent cards, phone seats on the table, the 1v1 opponent and the damage-dealt tiles; the status says "Catching up…".
+- A phone can't know it has heard everything (another may be asleep with news); this covers the moment it plainly hasn't.
+- Tests: `tests/catching-up.spec.mjs` (runs one page at `?speed=1` so the pause is long enough to tap in).

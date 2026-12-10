@@ -1,6 +1,6 @@
 // The home page: name, colour, commanders, and the Join and Create tabs.
 import {renderArtSlots} from './art.js'
-import {$, CODE_CHARS, COLORS, cleanText, key, store} from './env.js'
+import {$, CODE_CHARS, CODE_LEN, COLORS, cleanText, key, showCode, store} from './env.js'
 import {bindSeg} from './input.js'
 import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyColor, setMyCommanders, setMyName, setNewGameLedger, setNewGameLife} from './prefs.js'
 import {game, me, publish, redraw, startGame} from './sync.js'
@@ -85,16 +85,22 @@ $('game-mode').addEventListener('click', e => {
 paintMode()
 
 export function randomCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(4))
-  return [...bytes].map(b => CODE_CHARS[b % CODE_CHARS.length]).join('')
+  let out = ''
+  while (out.length < CODE_LEN) for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+    if (b < 248 && out.length < CODE_LEN) out += CODE_CHARS[b % CODE_CHARS.length] // 248 = 8 × 31: no bias
+  }
+  return out
 }
-export const cleanCode = s => (s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
+// A typed or linked code: any case, with or without the dash. Old 4-letter codes still read, so
+// an old link gets a clear "no such game" rather than nothing.
+export const cleanCode = s => [...(s || '').toUpperCase()].filter(c => CODE_CHARS.includes(c)).join('').slice(0, CODE_LEN)
 
-$('code').addEventListener('input', e => { e.target.value = cleanCode(e.target.value) })
+// Typing: the dash goes in by itself after the third character
+$('code').addEventListener('input', e => { const c = cleanCode(e.target.value); e.target.value = c.length > 3 ? showCode(c.padEnd(CODE_LEN, ' ')).trimEnd() : c })
 $('create').onclick = () => startGame(randomCode(), newGameLife, newGameLedger)
 $('join').onclick = () => {
   const code = cleanCode($('code').value)
-  if (code.length !== 4) { $('code').focus(); return }
+  if (code.length !== CODE_LEN) { $('code').focus(); return }
   startGame(code, null)
 }
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click() })
@@ -108,8 +114,8 @@ window.addEventListener('obs-blocked', showObsNote)
 
 export function lobbyByLink(code) {
   $('lobby').classList.toggle('by-link', !!code)
-  $('join-title').textContent = code ? `Join game ${code}` : 'Join'
-  if (code) $('code').value = code
+  $('join-title').textContent = code ? `Join game ${showCode(code)}` : 'Join'
+  if (code) $('code').value = showCode(code)
   if (code) openCard('join')
 }
 // The home page's card has two tabs, Join and Create: one panel shows at a time

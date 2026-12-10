@@ -1,7 +1,7 @@
 import {expect, test} from '@playwright/test'
 
 // Test pages (?testroom) run the app's waiting timers, and the test room's own timers and lag,
-// SPEED times faster (DEFAULT_SPEED in testroom.js; a test checks the two match). Waits in the
+// SPEED times faster (DEFAULT_SPEED in app/env.js). Waits in the
 // tests are written in real-game milliseconds and scaled here, never below 150 ms, since some
 // wait for real work (a message hop and a redraw) that doesn't speed up.
 export const SPEED = 10
@@ -105,3 +105,24 @@ export async function hold(page, locator, side, ms = 900) {
 
 export async function openMenu(page) { await page.locator('#menu').click() }
 export async function closeSheet(page, id) { await page.locator(`#${id} .sheet-x`).click() }
+
+// A hostile phone: a raw connection to the room that sends whatever it's told, without running
+// the app. It joins as a real member (id `from`, default evil0001), so the room passes its
+// messages on as it would any phone's. The test server takes the id it claims (trustUid).
+export const inject = (page, code, msg) => page.evaluate(async ([m, code]) => {
+  const {from = 'evil0001', at: _at, room: _room, ...rest} = m
+  window.__evil ??= {}
+  let s = window.__evil[code + ':' + from]
+  if (!s) {
+    s = new WebSocket(`ws://${location.host}/room/${code}`)
+    await new Promise((ok, fail) => { s.onopen = ok; s.onerror = fail })
+    const welcomed = new Promise(ok => { s.onmessage = e => { if (JSON.parse(e.data).type === 'welcome') ok() } })
+    s.send(JSON.stringify({type: 'hello', pv: 1, uid: from, secret: 'hostile-test-secret-' + from}))
+    await welcomed
+    window.__evil[code + ':' + from] = s
+  }
+  s.send(JSON.stringify(rest))
+  await new Promise(r => setTimeout(r, 30)) // let it reach the room before the test looks
+}, [msg, code])
+// A code as the app shows it: K7Q-M3X
+export const shown = code => code.slice(0, 3) + '-' + code.slice(3)

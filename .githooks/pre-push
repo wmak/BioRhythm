@@ -1,0 +1,29 @@
+#!/bin/bash
+# Git pre-push hook: before a push to main that changes server/, deploy the sync server from the
+# commit being pushed. The server goes live first and GitHub Pages republishes the site after the
+# push, so the site never runs ahead of the server. If the deploy fails, the push is stopped.
+# Skip it once with: SKIP_WORKER_DEPLOY=1 git push
+root=$(git rev-parse --show-toplevel)
+is_zero() { [[ $1 =~ ^0+$ ]]; }
+deploy=
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  is_zero "$local_sha" && continue                        # deleting main: nothing to deploy
+  git ls-tree -d --name-only "$local_sha" server | grep -q . || continue   # no server/ in it
+  if is_zero "$remote_sha" || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    deploy=$local_sha                                     # main's old tip unknown here: deploy to be safe
+  elif [ -n "$(git diff --name-only "$remote_sha" "$local_sha" -- server/)" ]; then
+    deploy=$local_sha
+  fi
+done
+[ -z "$deploy" ] && exit 0
+if [ -n "${SKIP_WORKER_DEPLOY:-}" ]; then
+  echo "pre-push: server/ changed, but SKIP_WORKER_DEPLOY is set, so the sync server was not deployed" >&2
+  exit 0
+fi
+echo "pre-push: server/ changed, deploying the sync server before pushing…" >&2
+if ! "$root/scripts/deploy-worker.sh" "$deploy" >&2; then
+  echo "pre-push: the sync server deploy failed, so the push was stopped." >&2
+  echo "pre-push: fix it and push again, or push without deploying: SKIP_WORKER_DEPLOY=1 git push" >&2
+  exit 1
+fi

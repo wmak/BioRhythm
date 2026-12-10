@@ -1,0 +1,21 @@
+# BioRhythm sync server. Deploy from this folder: npx wrangler login, then npx wrangler deploy.
+# Free plan: Durable Objects must be SQLite-backed (new_sqlite_classes).
+name = "biorhythm-sync"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# The app's own pages, comma-separated. Local pages use the local demo server instead.
+ALLOWED_ORIGINS = "https://wmak.github.io"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Limiter"]

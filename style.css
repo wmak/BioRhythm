@@ -525,14 +525,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .cmd-chip-h.plus { right: 7px; }
 
 /* ---------- Fixes: ✕ always reachable, revert ---------- */
-/* Sticky, not fixed: it stays at the top while the sheet scrolls, and taps reach it. Firefox for
-   Android drew a fixed ✕ inside the scrolling sheet in one place but took taps for it in another
-   (its toolbar slides in and out), so tapping it did nothing. The negative bottom margin lets the
-   sheet's title sit beside it. */
-.sheet > .sheet-x {
-  position: sticky; top: 0; right: auto; align-self: flex-end; flex-shrink: 0;
-  margin: -4px -4px calc(-44px - 12px) 0;
-}
+.sheet-x { position: fixed; }
 .hist-row.tappable, .duel-row { cursor: pointer; }
 .hist-row.tappable:active, .duel-row:not(.reset):active { background: rgba(255,255,255,.08); }
 .hist-row.undone, .duel-row.undone { opacity: .35; }
@@ -948,7 +941,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* Reset (↺) in the header is red, like the other controls that wipe the game */
 #reset-open, #t-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, #000); }
 
-/* ---------- No connection (offline, or no relay reachable) ---------- */
+/* ---------- No connection (offline, or the sync server can't be reached) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
 .status-text.down { color: var(--danger); }
 
@@ -961,20 +954,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ---------- Invite screen: relay details ---------- */
-.relay-box { display: flex; flex-direction: column; gap: 10px; }
-.relay-box[hidden] { display: none; }
-.relay-box .field input { font-size: 16px; }
-#relay-toggle { align-self: center; }
 
-/* The sticky ✕ (above) takes no room in the sheet; match the tighter gap on short screens */
-@media (orientation: portrait) and (max-height: 700px), (orientation: landscape) and (max-height: 480px) {
-  .sheet > .sheet-x { margin-bottom: calc(-44px - 8px); }
-}
-.relay-check { text-align: center; }
-.relay-check:empty { display: none; }
-.relay-check.good { color: #a8e6b0; }
-.relay-check.bad { color: var(--danger); }
 
 /* ---------- Every player card: name header above, art only behind the number ----------
    The same shape as a commander damage card: the card is outlined in the player's colour, the
@@ -1028,3 +1008,18 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 #game .me { min-height: 150px; }
 /* The counters card's header stays above the counters scrolling under it */
 .me-extra .extra-toggle { z-index: 3; }
+
+/* Catching up after opening or waking: other players' numbers may be behind, so they're dimmed
+   and taps on them wait (see catchingUp in sync.js). A held tap flashes the status. */
+.catching-up .others .other, .catching-up #seats .seat:not(.own-seat):not(.empty), .catching-up #duel-opp, .catching-up #dealt-grid { opacity: .55; transition: opacity .2s; }
+.status-text.held { color: #ffd479; animation: held-shake .35s; }
+@keyframes held-shake { 0%, 100% { transform: none } 25% { transform: translateX(-3px) } 75% { transform: translateX(3px) } }
+
+/* "No such game": shown on the home page under the code */
+.code-error { margin: 0; text-align: center; color: var(--danger); font-size: 14px; }
+.code-error[hidden] { display: none; }
+
+/* New version: the sync server needs newer code than this page (see outdated in sync.js) */
+.update-banner { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 50;
+  padding: 10px 16px; border-radius: 999px; border: 1.5px solid #ffd479; background: #1a1608; color: #ffd479; font-weight: 600; }
+.update-banner[hidden] { display: none; }

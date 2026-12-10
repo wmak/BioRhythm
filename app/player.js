@@ -8,7 +8,7 @@ import {openRevert} from './log.js'
 import {allPlayers, allTableSeats, artOf, cleanRec, cmdArt, cmdLabel, currentEpoch, histOf, known, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
 import {myArt} from './prefs.js'
 import {sendAdjust, sendOp} from './queues.js'
-import {changeCmd, changeLife, connect, deltaSum, game, isStandIn, me, myHist, networkDown, players, publish, redraw, room, roomCode, selfUserId} from './sync.js'
+import {catchingUp, changeCmd, changeLife, connect, deltaSum, game, isStandIn, me, myHist, networkDown, players, publish, redraw, room, roomCode, selfUserId} from './sync.js'
 import {locals, tableMode} from './table.js'
 
 export function renderMe() {
@@ -458,7 +458,7 @@ export function updateStatus() {
   $('status-dot').classList.toggle('down', down)
   // Player count sits in the code chip so the top bar fits small phones
   $('peer-count').textContent = live ? `· ${users + 1 + (table ? allTableSeats().length : 0)}` : ''
-  $('status-text').textContent = live ? '' : down ? 'No connection' : 'Waiting…'
+  $('status-text').textContent = catchingUp() ? 'Catching up…' : live ? '' : down ? 'No connection' : 'Waiting…'
   $('status-text').classList.toggle('down', down)
   renderOthers()
 }

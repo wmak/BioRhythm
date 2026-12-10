@@ -7,6 +7,8 @@ import {readFile, stat} from 'node:fs/promises'
 import {watch} from 'node:fs'
 import {join, extname, normalize, dirname, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {accept} from './ws-server.mjs'
+import {RoomCore} from '../server/room-core.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = +(process.argv[2] || 8090)
@@ -19,7 +21,7 @@ const RELOAD = `<script>(() => { const es = new EventSource('/__livereload'); es
 const clients = new Set()
 const bus = new Set() // {res, room}: demo windows and test pages talking to each other
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
   if (path === '/__livereload') {
     res.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive'})
@@ -53,6 +55,15 @@ createServer(async (req, res) => {
     })
     return
   }
+  // Tests: drop every sync connection at once, as a deploy of the real server does (rooms keep
+  // what they saved, like a Durable Object's storage)
+  if (path === '/__demo/drop-all' && req.method === 'POST') {
+    if (![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { res.writeHead(403).end(); return }
+    const room = new URL(req.url, 'http://x').searchParams.get('room')
+    for (const [code, r] of rooms) if (!room || code === room) for (const c of [...r.conns]) c.close(1012, 'restarting')
+    res.writeHead(204).end()
+    return
+  }
   // The side-by-side demo page lives with the demo scripts, not in the app
   let file = path === '/split.html' ? join(ROOT, 'scripts', 'split.html') : normalize(join(ROOT, path))
   if (file !== ROOT && !file.startsWith(ROOT + sep)) { res.writeHead(403).end(); return } // stay inside the app folder
@@ -66,7 +77,36 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end('not found')
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`demo server on http://127.0.0.1:${PORT}/ (live reload ${LIVE_RELOAD ? 'on' : 'off'})`))
+})
+server.listen(PORT, '127.0.0.1', () => console.log(`demo server on http://127.0.0.1:${PORT}/ (live reload ${LIVE_RELOAD ? 'on' : 'off'})`))
+
+// The sync server, run locally: the same room code as the Cloudflare Worker (server/room-core.js),
+// at ws://127.0.0.1:PORT/room/CODE, with rooms kept in memory. Tests and local runs use it.
+const rooms = new Map() // code -> {core, conns, queue}
+function roomFor(code) {
+  let r = rooms.get(code)
+  if (r && r.core.expired() && !r.conns.size) { rooms.delete(code); r = null }
+  if (r) return r
+  const data = new Map(), conns = new Set()
+  const store = {get: k => data.get(k), put: (k, v) => data.set(k, structuredClone(v)), delete: k => data.delete(k),
+    keys: prefix => [...data.keys()].filter(k => k.startsWith(prefix))}
+  r = {core: new RoomCore({store, conns: () => [...conns], trustUid: true}), conns, queue: Promise.resolve()}
+  rooms.set(code, r)
+  return r
+}
+server.on('upgrade', (req, socket) => {
+  const m = new URL(req.url, 'http://x').pathname.match(/^\/room\/([A-Z0-9]{4,8})$/)
+  if (!m || ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { socket.destroy(); return }
+  const ws = accept(req, socket)
+  if (!ws) { socket.destroy(); return }
+  const room = roomFor(m[1])
+  const conn = {send: t => ws.send(t), close: (c, why) => ws.close(c, why), meta: {}}
+  room.conns.add(conn)
+  // One message at a time per room, in arrival order (a hello waits on hashing)
+  const run = fn => { room.queue = room.queue.then(fn).catch(err => console.warn('room error', err)) }
+  ws.onmessage = text => { if (text === 'ping') { ws.send('pong'); return } run(() => room.core.message(conn, text)) }
+  ws.onclose = () => run(() => { room.conns.delete(conn); room.core.closed(conn) })
+})
 
 // Reload all demo windows shortly after any change (debounced, ignoring screenshots and deps)
 let timer = null

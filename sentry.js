@@ -19,8 +19,9 @@
   // Until the SDK has loaded, calls wait here (at most a few hundred)
   const waiting = []
   const later = (...call) => { if (on && waiting.length < 300) waiting.push(call) }
-  // The code appears as #CODE in addresses and as room-CODE in the network library's messages
-  const noCode = s => typeof s === 'string' ? s.replace(/#[A-Za-z]{4}(~[\w-]*)?(?![\w-])/g, '#····').replace(/\broom-[A-Za-z]{4}\b/g, 'room-····') : s
+  // The code appears as #CODE in addresses (old links may add ~ and relay details) and as
+  // /room/CODE in the sync server's address
+  const noCode = s => typeof s === 'string' ? s.replace(/#[A-Za-z0-9]{4,6}(~[\w-]*)?(?![\w-])/g, '#····').replace(/\/room\/[A-Za-z0-9]{4,8}\b/g, '/room/····') : s
   let S = null
   const api = {
     log: (level, message, attrs = {}) => S ? (S.logger[level] ?? S.logger.info).call(S.logger, message, attrs) : later('log', level, message, attrs),
@@ -77,7 +78,7 @@
         Sentry.consoleLoggingIntegration({levels: ['warn', 'error']}),
       ],
       tracesSampleRate: 1.0,
-      // No backend of ours to trace into: never add tracing headers to Scryfall or relay requests
+      // Never add tracing headers to other servers' requests (Scryfall; the sync server is a WebSocket)
       tracePropagationTargets: [],
       enableLogs: true,
       beforeSend: scrub,

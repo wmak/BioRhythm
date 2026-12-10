@@ -1,10 +1,8 @@
 import {test, expect} from '@playwright/test'
-import {host, join, myLife, card, tapHalf, wait, track} from './helpers.mjs'
+import {host, join, myLife, card, tapHalf, wait, track, inject} from './helpers.mjs'
 
-// Hostile and careless input, from the adversarial review. A hostile peer is played by raw messages on the test room's bus (it never runs the app).
+// Hostile and careless input, from the adversarial review. A hostile peer is played by a raw connection to the room (inject in helpers.mjs; it never runs the app).
 const EVIL = 'evil0001'
-const inject = (page, code, msg) => page.evaluate(([m, room]) =>
-  fetch('/__demo/msg', {method: 'POST', body: JSON.stringify({from: 'evil0001', ...m, room})}), [msg, 'room-' + code])
 const uidOf = page => page.evaluate(() => localStorage.getItem('testroom:uid'))
 const epochOf = (page, code) => page.evaluate(c => JSON.parse(localStorage.getItem('biorhythm:room:' + c)).epoch, code)
 const rid = () => [...Array(16)].map(() => Math.floor(Math.random() * 16).toString(16)).join('')
@@ -155,9 +153,9 @@ test('L6 opening another game\'s link mid-game asks first, and cancelling stays 
   const {a, code} = await pair(browser)
   await tapHalf(a.locator('#tap-minus'), 'left', 2)
   a.once('dialog', d => d.dismiss())
-  await a.evaluate(() => { location.hash = '#ZZZZ' })
+  await a.evaluate(() => { location.hash = '#ZZZZZZ' })
   await a.waitForTimeout(500)
-  await expect(a.locator('#room-label')).toHaveText(code)
+  await expect(a.locator('#room-label')).toHaveText(code.slice(0, 3) + '-' + code.slice(3)) // shown as K7Q-M3X
   await expect(myLife(a)).toHaveText('18')
   expect(new URL(a.url()).hash).toBe('#' + code)
 })

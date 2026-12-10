@@ -1,13 +1,15 @@
 # BioRhythm
 
 A phone-first life counter for Magic: The Gathering, built for Commander. Every
-player opens the page on their own phone, joins the same game (a 4-letter code
-or a QR code), and keeps their own life total. Everyone sees everyone's totals
+player opens the page on their own phone, joins the same game (a 6-character code
+like `K7Q-M3X`, or a QR code), and keeps their own life total. Everyone sees everyone's totals
 live. A spare phone in the middle of the table can show every seat at once.
 
-It's a fully static site with no backend. Phones find each other through
-[Trystero](https://github.com/dmotz/trystero), which signals over public Nostr
-relays, then sync directly over encrypted WebRTC.
+The app is a static site. Each phone keeps one secure WebSocket connection to a
+small sync server (a Cloudflare Worker with one Durable Object per game, in
+`server/`), which passes changes between the phones in a game and keeps the
+game's shared state. It works on mobile data and office Wi-Fi, where phones
+often can't connect to each other directly.
 
 ## How it plays
 
@@ -103,7 +105,7 @@ load the picture from there.
 - **Green dot**: connected to other players. The number is how many are in
   the game.
 - **"Waiting…"**: the network is fine and nobody else is here yet.
-- **"No connection"** (red): the phone is offline or can't reach the relays.
+- **"No connection"** (red): the phone is offline or can't reach the sync server.
   Your changes are kept and sent when you're back.
 - **Clock warning**: if this phone's clock is more than 5 seconds off, a banner
   says so. Phones drop updates stamped too far in the future, so turn on
@@ -111,9 +113,11 @@ load the picture from there.
 
 ## Privacy
 
-- There's no account and no server of ours holding game data. Totals travel
-  directly between the phones in a game. Anyone with the 4-letter code can join
-  that game.
+- There's no account. Names, totals, Logs and commander art addresses pass
+  through the sync server (Cloudflare) and are stored there while a game is in
+  use; a game is deleted 24 hours after its last activity. Anyone with a game's
+  code can join it. The server only lets phones join games someone created, and
+  limits how many unknown codes one address can try.
 - Each phone saves its own games in the browser (localStorage). A game not
   opened for 7 days is deleted the next time the app starts.
 - Commander search sends only the typed text to Scryfall. Requests are
@@ -134,6 +138,9 @@ loads the modules in `app/`.
 |---|---|
 | `app/env.js` | Constants, storage, and the checks applied to anything another phone sends |
 | `app/sync.js` | Joining a game, publishing my state, resets, reverts, the clock check |
+| `app/serverroom.js` | The connection to the sync server: one WebSocket, reconnecting, and the test hooks |
+| `server/room-core.js` | The sync server's game room, shared by the Worker and the local test server |
+| `server/worker.js` | The Cloudflare Worker: rooms, per-IP limits, deleting idle games |
 | `app/queues.js` | Changes sent to other phones: queuing, retries, applying each once |
 | `app/peers.js` | Other phones' published state, including what's kept while they sleep |
 | `app/player.js`, `app/table.js` | The player's screen and the table display |
@@ -157,8 +164,12 @@ npm run serve      # or a plain local server: http://localhost:8080
   reload whenever a file changes. Or open
   http://127.0.0.1:8090/split.html for the table and both players in one page, or
   `?demo` / `?demo=table` / `&busy` on any copy of the site.
+- **Local games**: a page served by the demo server (`npm run demo`, port 8090)
+  uses the demo server's own copy of the sync server at the same address, so
+  phones on this Mac play without Cloudflare. `?sync=ws://…` picks another sync
+  server, but only on a local page.
 - **Real games from your own server**: other phones need the page over HTTPS.
-  Browsers only allow the encryption the connection uses (`crypto.subtle`), the
+  Browsers only allow the hashing the connection uses (`crypto.subtle`), the
   screen wake lock and notifications on HTTPS or localhost.
 
 ### Test
@@ -168,11 +179,12 @@ npm test           # syntax check, then the Playwright suite (about 10 seconds)
 npm run check      # syntax check only
 ```
 
-- The tests drive several phones at once in Playwright's Chrome headless shell. They use
-  `?testroom`, which swaps the public relays for a local message bus on the
-  test server (`testroom.js`). It behaves like Trystero where it matters:
-  messages can arrive late or out of order, and a phone that drops off takes
-  its published state with it.
+- The tests drive several phones at once in Playwright's Chrome headless shell,
+  against the test server's copy of the sync server (`scripts/demo-server.mjs`
+  running `server/room-core.js`). `?testroom` turns on test hooks in
+  `app/serverroom.js`: `?lat=` delays messages, `window.__offline` makes a phone
+  act asleep, `window.__dropReplies` loses replies. A hostile phone is a raw
+  connection to the room (`inject` in `tests/helpers.mjs`).
 - Test pages run the app's waiting timers (grace periods, retries,
   animations) 10× faster; touch timings and real games are unaffected. Waits
   in the tests are written in real-game milliseconds and scaled by `wait()`
@@ -183,8 +195,7 @@ npm run check      # syntax check only
 
 ### Vendored code
 
-Trystero and the QR code generator are vendored as ESM bundles in `vendor/`.
-To update them:
+The QR code generator is vendored as an ESM bundle in `vendor/`. To update it:
 
 ```sh
 npm install
@@ -193,7 +204,26 @@ npm run vendor
 
 ## Deploy
 
-Serve the repo root from GitHub Pages (Settings → Pages → Deploy from branch →
+The sync server, from `server/` (needs a Cloudflare account; the free plan is
+enough):
+
+```sh
+cd server
+npx wrangler login
+npx wrangler deploy
+```
+
+Put the address it prints (`wss://biorhythm-sync.<your-subdomain>.workers.dev`)
+in `SYNC_URL` in `app/env.js`, and the site's address in `ALLOWED_ORIGINS` in
+`server/wrangler.toml`.
+
+After that it deploys itself: a `git push` to `main` that changes `server/`
+deploys the sync server first, from the commit being pushed, and stops the push
+if the deploy fails (`.githooks/pre-push`; set up once with
+`git config core.hooksPath .githooks` and `npx wrangler login`). Skip it once
+with `SKIP_WORKER_DEPLOY=1 git push`. By hand: `scripts/deploy-worker.sh HEAD`.
+
+The site: serve the repo root from GitHub Pages (Settings → Pages → Deploy from branch →
 `main` / root). `.nojekyll` is included. The service worker (`sw.js`) exists
 only for call-back notifications on Android. It caches nothing, so a reload
 always gets the latest version.

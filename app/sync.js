@@ -1,32 +1,53 @@
 // The game itself: joining and leaving a room, my own record and Log, resets, restores,
 // reverts, the shared game state, and staying connected.
-import {getRelaySockets, joinRoom} from '../vendor/trystero.js'
-import {relayFor, relayInLink, relayServers, takeRelayFromPeer} from './relay.js'
+import {joinServerRoom} from './serverroom.js'
 import {clamp, validChange, countersOf, applyChange} from '../rules.js'
 import {publishArt} from './art.js'
 import {loadSeen, showFirst, showRoll} from './dice.js'
-import {$, APP_ID, DEFAULT_LIFE, demo, ms, obs, shortCmd, store, testroom, touchRoom} from './env.js'
+import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, shortCmd, showCode, store, testroom, touchRoom} from './env.js'
 import {lobbyByLink} from './lobby.js'
 import {renderHistory} from './log.js'
 import {KNOWN_MAX, PEER_STATES, gone, goneKey, loadGone, markGone, noteLive, takeGone, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
 import {breakCalled, checkCallback, renderCmd, renderDuel, renderMe, renderOthers, updateStatus} from './player.js'
 import {myArt, myColor, myCommanders, myName, setMyName} from './prefs.js'
 import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbox, onAdjustRequest, ops, outboxKey, pending, ridLog, sealAndPublish, setRidLog, settled} from './queues.js'
-import {localSnap, locals, logTable, renderTable, saveTable, setTableRevert, startTable, tableEvents, tableGame, tableMode, tableRevert, tableStart} from './table.js'
+import {leaveTable, localSnap, locals, logTable, renderTable, saveTable, setTableRevert, startTable, tableEvents, tableGame, tableMode, tableRevert, tableStart} from './table.js'
 
-// Relay servers, if any are set up (see relay.js). ?relay forbids direct connections, for checking
-// that the relay works; without servers it is ignored, since nothing could connect at all.
-function relayOptions(code) {
-  const servers = relayServers(code)
-  if (!servers.length) return {}
-  const only = new URLSearchParams(location.search).has('relay')
-  obs.log('info', 'relay configured', {'relay.servers': servers.length, 'relay.only': only})
-  return {turnConfig: servers, ...(only ? {rtcConfig: {iceTransportPolicy: 'relay'}} : {})}
-}
-export const connect = code => demo
+// create: this phone is starting the game. Only creating makes a game on the server; joining a
+// code nobody created gets "no such game" (roomMissing).
+export const connect = (code, create = false) => demo
   ? demo.demoJoinRoom({asTable: tableMode, busy: new URLSearchParams(location.search).has('busy')})
-  : testroom ? testroom.testJoinRoom({appId: APP_ID}, 'room-' + code)
-  : joinRoom({appId: APP_ID, ...relayOptions(code)}, 'room-' + code)
+  : joinServerRoom({url: SYNC_URL, code, create, speed: SPEED, test: !!testroom, onRoomError: kind => roomMissing(code, kind)})
+
+// The server needs newer code than this page has: refresh. By itself only when nothing is waiting
+// to be sent and no tap is adding up; otherwise the banner asks (what's queued is saved on the
+// phone and survives the refresh, but a refresh mid-tap would surprise).
+let outdatedTimer = null
+export function outdated() {
+  obs.log('info', 'app outdated', {'app.mode': tableMode ? 'table' : 'player'})
+  $('update-banner').hidden = false
+  clearInterval(outdatedTimer)
+  const idle = () => !pending.size && !ops.size && !deltaSum
+  const tryReload = () => { if (idle()) { clearInterval(outdatedTimer); location.reload() } }
+  outdatedTimer = setInterval(tryReload, ms(1000))
+  tryReload()
+}
+$('update-banner').onclick = () => location.reload()
+
+// The server says there's no such game (or, rarely, that a new game's code is already in use):
+// back to the home page, with the code and the reason
+export async function roomMissing(code, kind) {
+  if (roomCode !== code) return
+  if (kind === 'outdated') return outdated()
+  obs.log('info', 'room refused', {'room.error': kind, 'app.mode': tableMode ? 'table' : 'player'})
+  const wasTable = tableMode
+  if (wasTable) await leaveTable(); else { await closeRoom(); me = null; roomCode = null; history.replaceState(null, '', location.pathname) }
+  for (const k of [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey(), goneKey()]) store.del(k)
+  $('game').hidden = true; $('table').hidden = true; $('lobby').hidden = false
+  $('code').value = showCode(code)
+  $('code-error').textContent = kind === 'taken' ? 'That code was already in use. Start the game again.' : `No game ${showCode(code)}. Check the code, or start a new game.`
+  $('code-error').hidden = false
+}
 
 // ---------- Game ----------
 export let room = null
@@ -35,14 +56,10 @@ export let game = null // shared state: {start, epoch}
 export let art = null // per-user state: [artA | null, artB | null], Scryfall image addresses
 export let hist = null // per-user state: my life history
 export let adjust = null // action: ask another phone to change its own life
-let relayNews = null // action: pass relay details to players who joined without them
 let goneNews = null // action: pass on who left the game, to phones that missed their goodbye
-// Called whenever someone joins (or wakes up): tell them the relay details, if this phone has
-// any, and who has left the game
-export function shareRelay() {
+// Called whenever someone joins (or wakes up): tell them who has left the game
+export function greet() {
   const tell = () => {
-    const r = roomCode && relayFor(roomCode)
-    if (r && relayNews) Promise.resolve(relayNews.send(r)).catch(() => {})
     if (goneNews && Object.keys(gone).length) Promise.resolve(goneNews.send(gone)).catch(() => {})
   }
   tell()
@@ -59,8 +76,8 @@ export let wakeLock = null
 export const setRoomCode = code => { roomCode = code }
 export const releaseWake = () => { wakeLock?.release?.(); wakeLock = null }
 
-// The invite link. It carries the relay details, if any, so everyone who joins uses the same relay
-export const roomUrl = code => `${location.origin}${location.pathname}#${code}${relayInLink(code)}`
+// The invite link
+export const roomUrl = code => `${location.origin}${location.pathname}#${code}`
 export const myKey = () => `biorhythm:room:${roomCode}`
 
 // Stamps where the newest wins (epochs, mode switches, reverts) are never behind the current
@@ -72,7 +89,7 @@ export const saneStamp = v => Number.isInteger(v) && v > 0 && v < Date.now() + F
 export const validRevert = r => !!r && typeof r === 'object' && typeof r.t === 'number' && saneStamp(r.at) && saneStamp(r.epoch)
 export const cleanRevert = r => validRevert(r) ? {t: r.t, at: r.at, epoch: r.epoch, by: String(r.by ?? '').slice(0, 40)} : null
 
-// A write to shared state that fails (e.g. over Trystero's size limit) is logged, not lost silently
+// A write to shared state that fails (e.g. over its size limit) is logged, not lost silently
 export function put(st, v) {
   const failed = err => { console.warn('state write failed', err); obs.error(err, {what: 'state write'}) }
   try { Promise.resolve(st?.set(v)).catch(failed) } catch (err) { failed(err) }
@@ -110,11 +127,43 @@ export function gameBase() {
 // Every write keeps the fields it doesn't change
 export const setGame = patch => put(game, {...gameBase(), ...patch})
 
+// Catching up. Right after opening a game or waking up, this phone may not have the others'
+// latest totals yet, so changes to other players (taps on their cards, the table's seats for
+// phones, commander damage dealt) wait until it has heard from another device, or CATCHUP_MS has
+// passed (it may be alone). There's no way to know it has heard everything, since another phone
+// may be asleep with news, but this covers the moment it plainly hasn't. My own life never waits.
+export const CATCHUP_MS = 2500
+let catchupFrom = 0, catchupDone = true, catchupTimer = null
+export const catchingUp = () => !catchupDone && Date.now() - catchupFrom < ms(CATCHUP_MS)
+export function startCatchingUp() {
+  catchupFrom = Date.now(); catchupDone = false
+  clearTimeout(catchupTimer)
+  catchupTimer = setTimeout(doneCatchingUp, ms(CATCHUP_MS) + 20)
+  document.body.classList.add('catching-up')
+}
+export function doneCatchingUp() {
+  if (catchupDone) return
+  catchupDone = true
+  clearTimeout(catchupTimer)
+  document.body.classList.remove('catching-up')
+  redraw()
+}
+// A tap that has to wait: say why
+let heldTimer = null
+export function heldTap() {
+  navigator.vibrate?.([15, 40, 15])
+  for (const el of [$('status-text'), $('t-status')]) el?.classList.add('held')
+  clearTimeout(heldTimer)
+  heldTimer = setTimeout(() => { for (const el of [$('status-text'), $('t-status')]) el?.classList.remove('held') }, 700)
+}
+
 // Joining a room: the same shared states for a player and for a table display
-export function openRoom(code, readyCb) {
-  room = connect(code)
+export function openRoom(code, readyCb, create = false) {
+  startCatchingUp()
+  room = connect(code, create)
+  $('code-error').hidden = true
   roomOpenedAt = Date.now()
-  // validate: Trystero drops a remote value that fails it, before anything here sees it.
+  // validate: a remote value that fails it is dropped before anything here sees it.
   // The app still checks every value it reads; this is the first line.
   const obj = v => !!v && typeof v === 'object' && !Array.isArray(v)
   game = room.makeState('game', {start: 20, epoch: 0}, {validate: g => obj(g) && saneStamp(g.epoch)})
@@ -128,16 +177,11 @@ export function openRoom(code, readyCb) {
   queued.onChange((_, ctx) => { if (!ctx.self) redraw() })
   bye = room.makeAction('bye')
   adjust = room.makeAction('adjust', {kind: 'request'})
-  // A device that joined by typing the code has no relay details (they travel in the link). If
-  // it reaches even one player who has them, that player passes them on and it reconnects with
-  // the relay, which lets it reach everyone else.
-  relayNews = room.makeAction('relay')
-  relayNews.onMessage(r => { if (roomCode === code && takeRelayFromPeer(code, r)) { obs.log('info', 'relay received from a player'); rejoin() } })
   goneNews = room.makeAction('gone')
   loadGone()
   bye.onMessage((_, ctx) => { if (markGone(ctx.userId, Date.now(), true)) redraw() })
   goneNews.onMessage(list => { if (roomCode === code && takeGone(list)) redraw() })
-  const seenLive = (v, ctx) => { if (v && !ctx.self && !ctx.removed && typeof ctx.userId === 'string') noteLive(ctx.userId) }
+  const seenLive = (v, ctx) => { if (v && !ctx.self && !ctx.removed && typeof ctx.userId === 'string') { noteLive(ctx.userId); doneCatchingUp() } }
   players.onChange(seenLive)
   role.onChange(seenLive) // a table publishes no player record, only its role
   loadLastSeen()
@@ -202,7 +246,7 @@ export function startGame(code, startLife, ledger = false) {
     // Nobody has started this game: play in the stand-in game until a real one turns up
     if (me && !me.epoch && !gameEpoch(game?.get())) { me.epoch = STANDIN_EPOCH; publish(); redraw() }
     reassertGame()
-  }).then(checkCallback)
+  }, startLife != null).then(checkCallback)
   hist.onChange(() => { if ($('hist-sheet').open) renderHistory(); renderDuel() })
   // A table's seats count only once its role is known; the two can arrive in either order
   role.onChange(() => redraw())
@@ -245,7 +289,7 @@ export function startGame(code, startLife, ledger = false) {
   }
 
   players.onChange(onPlayerChange)
-  room.onUserJoin(({userId}) => { shareRelay(); reassertGame(); flushPending(userId); flushOps(userId); updateStatus() })
+  room.onUserJoin(({userId}) => { greet(); reassertGame(); flushPending(userId); flushOps(userId); updateStatus() })
   room.onUserLeave(updateStatus)
   room.onError?.(err => console.warn('room error', err))
 
@@ -253,7 +297,7 @@ export function startGame(code, startLife, ledger = false) {
 
   $('lobby').hidden = true
   $('game').hidden = false
-  $('room-label').textContent = code
+  $('room-label').textContent = showCode(code)
   redraw()
   keepAwake()
   checkClock()
@@ -329,16 +373,16 @@ export function reassertGame() {
 // The one place to redraw after the game's state changes: whichever screen this phone is
 // showing (the table, or the player's own view). Anything that changes state calls this rather
 // than picking render functions itself. It redraws at once, so the screen is current on return.
-// No way to reach anyone: the phone is offline, or (on the real network, after a few seconds to
-// connect) none of the relays that introduce phones to each other can be reached. Shown as
-// "No connection" instead of "Waiting…", which means the network is fine and nobody else is here.
-const RELAY_GRACE_MS = 8000
+// No way to reach anyone: the phone is offline, or (after a few seconds to connect) it has no
+// connection to the sync server. Shown as "No connection" instead of "Waiting…", which means
+// the connection is fine and nobody else is here.
+const CONNECT_GRACE_MS = 4000
 let roomOpenedAt = 0
 export function networkDown() {
   if (!room) return false
   if (navigator.onLine === false) return true
-  if (demo || testroom || Date.now() - roomOpenedAt < RELAY_GRACE_MS) return false
-  try { return !Object.values(getRelaySockets() ?? {}).some(ws => ws?.readyState === WebSocket.OPEN) } catch { return false }
+  if (demo || Date.now() - roomOpenedAt < ms(CONNECT_GRACE_MS)) return false
+  return !room.isConnected?.()
 }
 // Redraw only when it changes
 let netWasDown = false
@@ -371,7 +415,7 @@ export function publish() {
 export async function closeRoom() {
   rejoining = false
   const r = room
-  room = players = game = art = hist = adjust = bye = role = tseats = queued = relayNews = goneNews = null
+  room = players = game = art = hist = adjust = bye = role = tseats = queued = goneNews = null
   clearTimeout(readyTimer)
   gameReady = false
   pending.clear(); ops.clear(); settled.clear()
@@ -564,9 +608,10 @@ export function applyRevert(r) {
 }
 
 // ---------- Clock check ----------
-// Trystero stamps every update with this phone's clock, and phones drop updates stamped more
-// than 10 s in their future. So a phone whose clock runs fast isn't heard, and one that runs
-// slow doesn't hear the others. Comparing with other phones can't tell which one is wrong, so
+// The sync server stamps shared state with its own clock, but game epochs, reverts, mode switches
+// and Log entries still carry this phone's time, and phones drop stamps far in their future. So
+// a phone whose clock is far off still gets things wrong. Comparing with other phones can't tell
+// which one is wrong, so
 // compare with the web server's clock: the Date header of a fresh response (a unique query, so
 // no cache answers). Phones on automatic time are within a second of it.
 export const CLOCK_WARN_MS = 5000
@@ -617,6 +662,8 @@ document.addEventListener('visibilitychange', () => {
   // Back from Settings (perhaps after fixing the clock): check again
   if (!$('clock-warn').hidden) { clockChecked = false; checkClock() }
   if (Date.now() - hiddenAt < 5000) return
+  startCatchingUp()
+  redraw()
   setTimeout(() => {
     if (room && onlineUsers().size === 0 && (tableMode || Object.keys(known).length)) rejoin()
   }, 4000)

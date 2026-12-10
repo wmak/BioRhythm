@@ -2,7 +2,7 @@
 import {countersOf, applyChange} from '../rules.js'
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark, openRng, showFirst, showRoll} from './dice.js'
-import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, cleanText, demo, store, touchRoom} from './env.js'
+import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, cleanText, demo, showCode, store, touchRoom} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {cleanCode, lobbyByLink, randomCode} from './lobby.js'
 import {renderHistory} from './log.js'
@@ -11,7 +11,7 @@ import {KNOWN_MAX, allPlayers, artOf, cleanRec, cmdLabel, forgetPeer, gameEpoch,
 import {updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import {clearQueues, forgetQueues, loadOutbox, outboxKey, sendAdjust, sendOp} from './queues.js'
-import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats, shareRelay, sayBye} from './sync.js'
+import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats, greet, sayBye, catchingUp} from './sync.js'
 
 // ---------- Table display ----------
 // A phone that sits in the middle of the table: hosts the game, shows every player's life,
@@ -34,7 +34,7 @@ export const logTable = e => { tableEvents = [...tableEvents, e].slice(-60) }
 // the far row facing away. On a phone held upright the whole view is turned to match.
 export const tableLandscape = true // always; players turn individual seats with ⟳
 export const tableTurned = () => tableLandscape && matchMedia('(orientation: portrait)').matches
-// Seat ids are "L" and a number. Trystero user ids are 22 letters and digits, so one in 62 starts
+// Seat ids are "L" and a number. User ids are 22 letters and digits, so one in 62 starts
 // with "L" too: test the whole shape, or that player would be taken for a seat.
 export const isLocal = id => typeof id === 'string' && /^L\d{1,3}$/.test(id)
 export const tableKey = () => `biorhythm:table:${roomCode}`
@@ -138,7 +138,7 @@ export function startTable(code, startLife) {
     // Nobody has started this game: the stand-in game, as on a phone (see STANDIN_EPOCH)
     if (!tableGame && !gameEpoch(game?.get())) { tableGame = {start: tableStart(), epoch: STANDIN_EPOCH, ledger: false, ledgerAt: 0}; saveTable(); renderTable() }
     reassert()
-  })
+  }, startLife != null)
   hist.onChange(() => { if ($('hist-sheet').open) renderHistory() })
   put(role, 'table')
   if (startLife && !saved.game) markGameReady() // a brand-new game: there's no older shared state to lose
@@ -170,13 +170,13 @@ export function startTable(code, startLife) {
   })
   art.onChange(() => renderTable())
   role.onChange(() => renderTable())
-  room.onUserJoin(() => { shareRelay(); reassert(); renderTable() })
+  room.onUserJoin(() => { greet(); reassert(); renderTable() })
   room.onUserLeave(() => renderTable())
 
   $('lobby').hidden = true
   $('game').hidden = true
   $('table').hidden = false
-  $('t-code').textContent = code
+  $('t-code').textContent = showCode(code)
   renderTable()
   keepAwake()
   checkClock()
@@ -252,7 +252,7 @@ export function renderTable() {
   $('t-dot').classList.toggle('live', online.size > 0)
   $('t-dot').classList.toggle('down', down)
   $('t-count').textContent = ids.length ? `· ${ids.length}` : ''
-  $('t-status').textContent = down ? 'No connection' : ids.length ? '' : 'Scan to join'
+  $('t-status').textContent = catchingUp() && Object.keys(phones).length ? 'Catching up…' : down ? 'No connection' : ids.length ? '' : 'Scan to join'
   $('t-status').classList.toggle('down', down)
   $('t-seats').textContent = arranging ? 'Done' : 'Seats'
   $('t-seatbar').hidden = !arranging
@@ -269,7 +269,7 @@ export function renderTable() {
   box.replaceChildren(...seats.map((id, i) => {
     const p = id ? all[id] : null
     const seat = document.createElement('div')
-    seat.className = 'seat' + (swapFrom === i ? ' picked' : '') + (p ? '' : ' empty')
+    seat.className = 'seat' + (swapFrom === i ? ' picked' : '') + (p ? '' : ' empty') + (p?.local ? ' own-seat' : '')
     seat.dataset.i = i
     if (p) seat.style.setProperty('--c', p.color)
     const inner = document.createElement('div')
@@ -510,7 +510,7 @@ window.addEventListener('resize', () => { if (tableMode) sizeSeats() })
 $('create-table').onclick = () => startTable(randomCode(), newGameLife)
 $('join-table').onclick = () => {
   const code = cleanCode($('code').value)
-  if (code.length !== 4) { $('code').focus(); return }
+  if (code.length !== CODE_LEN) { $('code').focus(); return }
   startTable(code, null)
 }
 $('t-share').onclick = () => openShare()

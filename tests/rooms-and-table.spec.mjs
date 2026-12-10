@@ -1,12 +1,12 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, openCreate, wait, newLogLine} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, openCreate, wait, newLogLine, shown} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's invite sheet.
 
 const GRACE = 4500 // a little over GAME_GRACE_MS
 // A code no other test (or repeat of this one) is using
-const freshCode = () => Array.from({length: 4}, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('')
+const freshCode = () => Array.from({length: 6}, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('')
 
 async function newTable(page) {
   await page.goto('/?testroom')
@@ -18,40 +18,50 @@ async function newTable(page) {
   return new URL(page.url()).hash.slice(1)
 }
 
-test('a code nobody started still works: taps on others, reverts, and a clear message', async ({browser}) => {
-  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+// Only creating makes a game: a code nobody created is refused, so guessing codes finds nothing
+test('a code nobody created gets "no such game", by link, typed, or as a table', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), t = await phone(browser, 'Table', {width: 844, height: 390})
   const code = freshCode()
-  await join(a, code)
-  await expect(a.locator('#others .empty')).toHaveText(new RegExp(`Nobody has started game ${code} yet`), {timeout: GRACE + 2000})
-  await join(b, code)
-  await expect(card(a, 'Ben')).toBeVisible()
-  await tapHalf(card(a, 'Ben'), 'left', 2)
-  await expect(myLife(b)).toHaveText('38', {timeout: 8000})
-  await expect(card(a, 'Ben').locator('.l')).toHaveText('38')
-  // Reverting from the Log works too
-  await a.locator('#tap-minus').click()
-  await newLogLine(a) // a new Log line
-  await a.locator('#tap-minus').click()
-  await expect(myLife(a)).toHaveText('38')
-  await a.locator('#hist-open').click()
-  await a.locator('#hist-list .hist-row', {hasText: 'Ann −1 → 39'}).click()
-  await a.locator('#revert-go').click()
-  await expect(myLife(a)).toHaveText('39')
+  await a.goto(`/?testroom#${code}`)
+  await expect(a.locator('#code-error')).toHaveText(`No game ${shown(code)}. Check the code, or start a new game.`)
+  await expect(a.locator('#lobby')).toBeVisible()
+  await expect(a.locator('#game')).toBeHidden()
+  await expect(a.locator('#code')).toHaveValue(shown(code))
+  expect(new URL(a.url()).hash).toBe('')
+  // Typed, with the dash and in lower case
+  await a.locator('#code').fill(shown(code).toLowerCase())
+  await expect(a.locator('#code')).toHaveValue(shown(code))
+  await a.locator('#join').click()
+  await expect(a.locator('#code-error')).toBeVisible()
+  await expect(a.locator('#lobby')).toBeVisible()
+  // As a table display
+  await t.goto('/?testroom')
+  await t.locator('#code').fill(code)
+  await t.locator('#join-table').click()
+  await expect(t.locator('#code-error')).toHaveText(`No game ${shown(code)}. Check the code, or start a new game.`)
+  await expect(t.locator('#table')).toBeHidden()
+  // Starting a real game clears the message
+  const real = await host(a)
+  await expect(a.locator('#code-error')).toBeHidden()
+  expect(real).toHaveLength(6)
 })
 
-test('a phone waiting in an unstarted game takes the real game when it appears, without overwriting it', async ({browser}) => {
+// The server keeps the game, so someone joining while the host's phone sleeps gets the real game
+// at once (before, they waited in a stand-in game until the host woke)
+test('joining while the host is asleep gets the real game at once, and nothing is overwritten', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(b)
   await b.locator('#tap-minus').click()
   await b.locator('#tap-minus').click()
   await b.evaluate(() => { window.__offline = true })
   await join(a, code)
-  await expect(a.locator('#others .empty')).toHaveText(/Nobody has started/, {timeout: GRACE + 2000})
+  await expect(myLife(a)).toHaveText('20') // the real game's start (host() starts at 20), not 40
+  await expect(a.locator('#others .empty', {hasText: 'Nobody has started'})).toHaveCount(0)
   await a.locator('#tap-minus').click()
   await b.evaluate(() => { window.__offline = false })
   await expect(card(a, 'Ben').locator('.l')).toHaveText('18', {timeout: 8000})
-  await expect(myLife(a)).toHaveText('20') // the real game's start (host() starts at 20)
-  await expect(card(b, 'Ann').locator('.l')).toHaveText('20')
+  await expect(myLife(a)).toHaveText('19')
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('19')
   await expect(myLife(b)).toHaveText('18')
 })
 
@@ -59,13 +69,13 @@ test('a game link without a name shows only that game to join; Enter after the n
   const a = await phone(browser, 'Ann'), n = await phone(browser, '')
   const code = await host(a)
   await n.goto(`/?testroom#${code}`)
-  await expect(n.locator('#join-title')).toHaveText(`Join game ${code}`)
+  await expect(n.locator('#join-title')).toHaveText(`Join game ${shown(code)}`)
   await expect(n.locator('#new-card')).toBeHidden()
   await expect(n.locator('#join')).toBeInViewport()
   await n.locator('#name').fill('Zed')
   await n.locator('#name').press('Enter')
   await expect(n.locator('#game')).toBeVisible()
-  await expect(n.locator('#room-label')).toHaveText(code)
+  await expect(n.locator('#room-label')).toHaveText(shown(code))
   await expect(card(a, 'Zed')).toBeVisible()
   // "Start a new game instead" brings the New game card back
   const m = await phone(browser, '')

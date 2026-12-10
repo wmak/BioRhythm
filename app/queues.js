@@ -3,7 +3,7 @@
 import {CHANGES, kindOf, validChange, applyChange} from '../rules.js'
 import {$, ms, obs, store} from './env.js'
 import {CMD_SOURCES_MAX, currentEpoch, forgetSeen, peerIds, peerVal, playerRec, tableSeatsOf} from './peers.js'
-import {adjust, applyOp, applyRevert, cleanRevert, me, myRevert, queued, redraw, role, room, roomCode, selfUserId} from './sync.js'
+import {adjust, applyOp, applyRevert, catchingUp, cleanRevert, heldTap, me, myRevert, queued, redraw, role, room, roomCode, selfUserId} from './sync.js'
 import {isLocal, tableMode} from './table.js'
 
 // Changes to other players. Life taps first add up in `pending` (so rapid taps go as one change);
@@ -134,11 +134,13 @@ export const RID_RE = /^[0-9a-f]{16}$/
 // Each change carries the game it was made in and the last revert its sender had applied, so
 // the owner can refuse a change made before a reset or revert that it has since applied (#2)
 export const stamp = () => ({rid: newRid(), epoch: me?.epoch || currentEpoch(), rv: myRevert()})
-// The phone that owns a player's total, as Trystero addresses it
+// The connection of the phone that owns a player's total (its user id, with the sync server)
 export const peerOf = id => Object.entries(room?.getPeers() ?? {}).filter(([, p]) => p.userId === id).map(([pid]) => pid).at(-1)
 
+// Both return false when the change has to wait because this phone is still catching up
 export function sendAdjust(id, d) {
   if (!Number.isInteger(d) || !d) return
+  if (catchingUp()) { heldTap(); return false }
   pending.set(id, (pending.get(id) ?? 0) + d)
   pendingAt.set(id, Date.now())
   saveOutbox()
@@ -169,6 +171,7 @@ export function flushPending(id) {
   flushOps(id)
 }
 export function sendOp(id, op) {
+  if (catchingUp()) { heldTap(); return false }
   sealPending(id, !ops.get(id)?.sending) // taps made before this change go before it
   const list = ops.get(id) ?? []
   list.push({...op, ...stamp()})

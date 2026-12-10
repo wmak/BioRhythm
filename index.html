@@ -27,6 +27,8 @@
   </script>
 </head>
 <body>
+  <!-- The sync server needs newer code: shown until the page refreshes (outdated in app/sync.js) -->
+  <button id="update-banner" class="update-banner" hidden>New version — tap to refresh</button>
   <!-- Lobby -->
   <main id="lobby" class="screen">
     <h1 class="brand">BioRhythm</h1>
@@ -56,7 +58,8 @@
         <button class="tab by-link-hide" role="tab" id="new-toggle" aria-selected="false" aria-controls="new-card">Create</button>
       </div>
       <div class="card-body" id="join-card" role="tabpanel" aria-labelledby="join-toggle">
-        <input id="code" class="code-input" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        <input id="code" class="code-input" maxlength="7" placeholder="ABC-123" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        <p id="code-error" class="code-error" hidden></p>
         <button id="join" class="primary">Join</button>
         <button id="join-table">Join as table display</button>
         <button id="show-new" class="link-btn by-link-show">Start a new game instead</button>
@@ -217,23 +220,6 @@
       <button id="copy-link">Copy link</button>
       <button id="close-share" class="primary">Done</button>
     </div>
-    <!-- Relay (TURN) details: for when phones can't connect directly. They go into the link and QR. -->
-    <button id="relay-toggle" class="link-btn" aria-expanded="false" aria-controls="relay-box">Players can't connect? Add a relay</button>
-    <div id="relay-box" class="relay-box" hidden>
-      <p class="hint">On mobile data or office Wi-Fi, phones often can't reach each other. A relay (TURN) server fixes that. Enter the details from your relay provider; they are added to the link and QR code above, so everyone who joins with them uses the relay.</p>
-      <label class="field"><span>Relay server</span>
-        <input id="relay-host" placeholder="example.relay.metered.ca" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
-      <label class="field"><span>Username</span>
-        <input id="relay-user" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
-      <label class="field"><span>Password</span>
-        <input id="relay-pass" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="300"></label>
-      <div class="row">
-        <button id="relay-clear">Remove</button>
-        <button id="relay-save" class="primary">Use relay</button>
-      </div>
-      <p class="hint" id="relay-status"></p>
-    </div>
-    <p class="hint relay-check" id="relay-check"></p>
   </dialog>
 
   <!-- Commander damage sheet -->

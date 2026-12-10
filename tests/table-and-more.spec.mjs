@@ -80,6 +80,7 @@ test('the demo and test code never load in a normal game', async ({page}) => {
   await page.goto('/')
   await page.waitForTimeout(800)
   expect(loaded).not.toContain('/demo.js')
-  expect(loaded).not.toContain('/testroom.js')
+  // The test hooks in app/serverroom.js are off
+  expect(await page.evaluate(async () => (await import('/app/env.js')).testroom)).toBeNull()
   expect(await page.locator('script[src*="demo"]').count()).toBe(0)
 })

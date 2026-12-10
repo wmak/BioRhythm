@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, wait, newLogLine} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, wait, newLogLine, inject} from './helpers.mjs'
 
 // Network edge cases from the sync review: refreshes, reverts and resets racing each other,
 // phones with wrong clocks, and malformed or hostile messages from other peers.
@@ -11,8 +11,6 @@ async function revertToStart(page) {
 }
 
 // Post a raw message on the test room's bus, as a peer that isn't running the app would
-const inject = (page, code, msg) => page.evaluate(([m, room]) =>
-  fetch('/__demo/msg', {method: 'POST', body: JSON.stringify({...m, room})}), [msg, 'room-' + code])
 const uidOf = page => page.evaluate(() => localStorage.getItem('testroom:uid'))
 
 for (const reload of [false, true]) test(`a revert reaches a sleeping phone${reload ? ', even if another phone refreshed meanwhile' : ''}`, async ({browser}) => {

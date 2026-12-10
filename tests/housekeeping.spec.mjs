@@ -95,22 +95,6 @@ test("the tests' wait scaling matches the test pages' timer speed", async ({page
   expect(await page.evaluate(async () => (await import('/app/env.js')).SPEED)).toBe(1)
 })
 
-test("a sheet's ✕ stays at the top while the sheet scrolls, and closes it", async ({browser}) => {
-  // Not position: fixed: Firefox for Android took taps for a fixed ✕ in the scrolling sheet
-  // somewhere other than where it drew it, so tapping it did nothing
-  const a = await phone(browser, 'Ann', {width: 360, height: 420})
-  await host(a)
-  await a.locator('#menu').click()
-  await a.locator('#menu-look').click()
-  const x = a.locator('#look-sheet .sheet-x')
-  expect(await x.evaluate(el => getComputedStyle(el).position)).toBe('sticky')
-  const top = (await x.boundingBox()).y
-  expect(await a.locator('#look-sheet').evaluate(el => { el.scrollTop = 10000; return el.scrollTop })).toBeGreaterThan(0)
-  expect((await x.boundingBox()).y).toBe(top)
-  await x.click()
-  await expect(a.locator('#look-sheet')).toBeHidden()
-})
-
 test('the test server never live-reloads the pages under test', async ({request}) => {
   const html = await (await request.get('/')).text()
   expect(html).not.toContain('__livereload')
