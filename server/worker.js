@@ -37,6 +37,9 @@ export default {
 // The network a phone is on, for limits: its IPv4 address, or the /64 of an IPv6 address (one
 // home or phone gets a whole /64, so a single address would be easy to change)
 export function netOf(ip) {
+  // An IPv4 address, also when written in IPv6 form (::ffff:203.0.113.7): its own network.
+  // Read as IPv6 every one of those would share 0:0:0:0::/64, and so one limit.
+  if (ip.includes('.')) return ip.slice(ip.lastIndexOf(':') + 1)
   if (!ip.includes(':')) return ip
   const [head, tail = ''] = ip.split('::')
   const h = head ? head.split(':') : [], t = tail ? tail.split(':') : []

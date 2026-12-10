@@ -313,8 +313,7 @@ export function renderOthers() {
   const online = onlineUsers()
   const ids = Object.keys(all).filter(id => id !== selfUserId && all[id])
   const box = $('others')
-  // Changes on their way to a phone that's here: one spinner round the dot, not a note per card
-  showStatus(ids.some(id => online.has(id) && all[id].pend?.length))
+  showStatus()
   // Lay out up to 3 opponents (a 4-player table) in one row; more wrap into rows of 3
   box.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
   box.classList.toggle('compact', ids.length >= 3)
@@ -462,21 +461,46 @@ export function updateStatus() {
   $('peer-count').textContent = live ? `${users + 1 + (table ? allTableSeats().length : 0)}` : ''
   renderOthers() // sets the status text too (see showStatus)
 }
-// The top bar's one line of status, most important first
-function showStatus(sending) {
-  const live = onlineUsers().size > 0 || onlineTables() > 0
+// Where this phone (or table) stands with the game, most important first. The header's dot and
+// the invite sheet's explanation both read it, so they always agree. kind:
+//   down        no way to reach anyone (offline, or no connection to the game server)
+//   connecting  reaching the game server (a new game isn't made until the server has agreed)
+//   catching    just opened or woke up: hearing the others' latest totals first
+//   sending     changes on their way to phones that are here
+//   live        connected, with other phones (or a table display) in the game
+//   waiting     connected, and nobody else is here yet
+export function connectionState() {
+  const phones = onlineUsers(), tables = onlineTables()
+  const live = phones.size > 0 || tables > 0
+  const all = allPlayers()
+  const sending = Object.keys(all).some(id => phones.has(id) && all[id].pend?.length)
+  // Changes kept for players whose phones are asleep, delivered when they're back
+  const queuedFor = Object.keys(all).filter(id => !phones.has(id) && all[id].pend?.length).map(id => all[id].name)
   const down = !live && networkDown()
-  const catching = catchingUp()
-  // Only "No connection" is written in the header (it's crowded); the rest is on the dot
+  // Catching up means something only with players to hear from (a new game alone has none)
+  const catching = catchingUp() && Object.keys(all).length > 0
+  const kind = down ? 'down' : room?.isReady?.() === false ? 'connecting' : catching ? 'catching'
+    : sending ? 'sending' : live ? 'live' : 'waiting'
+  return {kind, phones: phones.size, tables, queuedFor, offline: navigator.onLine === false}
+}
+// The status can change with nothing to redraw (catching up ends, a connection drops, the game
+// is made on the server): keep the dot current, as the invite sheet keeps its explanation
+setInterval(() => { if (me && !tableMode) showStatus() }, 500)
+// The top bar's one line of status
+function showStatus() {
+  const {kind} = connectionState()
+  const down = kind === 'down'
+  // Only "No connection" is written in the header (it's crowded); the rest is on the dot, and
+  // tapping the code explains it (the invite sheet)
   $('status-text').textContent = down ? 'No connection' : ''
   $('status-text').classList.toggle('down', down)
   // Spinners round the dot (they take no room in the header): yellow while catching up, green
-  // while sending, grey and slow while waiting for anyone else to join
-  const waiting = !live && !down && !catching && !sending
-  $('status-dot').classList.toggle('catching', catching)
-  $('status-dot').classList.toggle('sending', sending && !catching)
+  // while sending, grey and slow while connecting or waiting for anyone else to join
+  const waiting = kind === 'waiting' || kind === 'connecting'
+  $('status-dot').classList.toggle('catching', kind === 'catching')
+  $('status-dot').classList.toggle('sending', kind === 'sending')
   $('status-dot').classList.toggle('waiting', waiting)
-  $('share').setAttribute('aria-label', 'Show room code' + (catching ? ' (catching up)' : sending ? ' (sending changes)' : waiting ? ' (waiting for players)' : ''))
+  $('share').setAttribute('aria-label', 'Show room code and connection' + (kind === 'catching' ? ' (catching up)' : kind === 'sending' ? ' (sending changes)' : waiting ? ' (waiting for players)' : ''))
 }
 
 // ---------- Commander damage ----------

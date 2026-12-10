@@ -778,6 +778,10 @@ body.poison-on .poison-start { display: none; }
 .me-counters .ctr.tax > button:first-child { grid-area: undo; }
 .me-counters .ctr.tax > button:last-child { grid-area: cast; color: var(--accent); }
 .me-counters .ctr.tax > button { min-height: 44px; width: 100%; border: 1px solid var(--line); font-size: 17px; }
+/* One commander: poison and tax share a row, so the card fits on an ordinary phone without
+   scrolling (partners keep poison above their two tax tiles; 1v1 has no tax, so poison stays whole) */
+#game:not(.mode-1v1) .me-extra .me-counters:has(#ctr-tax1[hidden]):has(#ctr-tax0:not([hidden])) { grid-template-columns: 1fr 1fr; }
+#game:not(.mode-1v1) .me-extra .me-counters:has(#ctr-tax1[hidden]):has(#ctr-tax0:not([hidden])) > :is(.ctr.poison, .poison-start) { grid-column: auto; }
 .me-counters .ctr.tax .ctr-v b { font-size: 26px; margin-left: 6px; }
 
 /* ---------- Poison and tax tiles: tap left / right halves, no buttons ---------- */
@@ -1064,3 +1068,19 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* Invite sheet before the server has made the game: no QR code or code to share yet */
 #share-sheet.starting .qr { display: none; }
 #share-sheet.starting .big-code { font-size: 24px; letter-spacing: normal; color: var(--muted); font-weight: 700; }
+
+/* Short phones: the counters card's spacing tightens a little before it has to scroll */
+@media (orientation: portrait) and (max-height: 700px) {
+  #game .me-extra:not(.collapsed) { padding: 6px; gap: 6px; }
+  #game .me-extra .extra-toggle { min-height: 30px; }
+  #game .me-extra .me-counters { gap: 6px; }
+}
+
+/* Invite sheet: the connection in words, beside the same dot as the header's */
+.conn { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; text-align: left; }
+.conn .dot { margin-top: 5px; }
+.conn-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.conn-text b { font-size: 15px; }
+.conn-text span { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.conn.down { border-color: var(--danger); }
+.conn.down b { color: var(--danger); }

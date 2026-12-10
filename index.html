@@ -87,7 +87,7 @@
   <!-- Game -->
   <main id="game" class="screen" hidden>
     <header class="bar">
-      <button id="share" class="chip" aria-label="Show room code">
+      <button id="share" class="chip" aria-label="Show room code and connection">
         <span class="dot" id="status-dot"></span>
         <span id="room-label">----</span><span id="peer-count" class="peer-count"></span>
       </button>
@@ -179,7 +179,7 @@
   <!-- Table display: a phone in the middle of the table showing everyone -->
   <main id="table" class="screen" hidden>
     <header class="bar">
-      <button id="t-share" class="chip" aria-label="Show room code">
+      <button id="t-share" class="chip" aria-label="Show room code and connection">
         <span class="dot" id="t-dot"></span>
         <span id="t-code">----</span><span id="t-count" class="peer-count"></span>
       </button>
@@ -213,6 +213,11 @@
   <!-- Share sheet -->
   <dialog id="share-sheet" class="sheet">
     <h2>Invite players</h2>
+    <!-- The connection, in words: what the dot by the code means right now -->
+    <div class="conn" id="conn" role="status">
+      <span class="dot" id="conn-dot"></span>
+      <div class="conn-text"><b id="conn-title"></b><span id="conn-detail"></span></div>
+    </div>
     <div id="qr" class="qr"></div>
     <div class="big-code" id="share-code">----</div>
     <p class="hint" id="share-url"></p>

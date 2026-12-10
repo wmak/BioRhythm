@@ -4,12 +4,14 @@ import {myRollName} from './dice.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
+import {connectionState} from './player.js'
 import {allPlayers, currentEpoch, onlineUsers, playerRec, tableSeatsOf} from './peers.js'
 import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, removePlayer, role, room, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
 import {tableAdopt, tableGame, tableMode} from './table.js'
 
 // ---------- Share sheet ----------
 export function openShare() {
+  paintConn()
   paintInvite()
   renderWho()
   if (!$('share-sheet').open) $('share-sheet').showModal()
@@ -36,6 +38,33 @@ function paintInvite() {
   $('qr').innerHTML = qr.createSvgTag({cellSize: 6, margin: 2, scalable: true})
   $('share-code').textContent = showCode(roomCode)
   $('share-url').textContent = url
+}
+// The connection in words, at the top of the invite sheet: what the dot by the code means now
+const andList = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1)
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+function paintConn() {
+  const s = connectionState()
+  const company = [s.phones ? plural(s.phones, 'other phone', 'other phones') : '', s.tables ? 'the table display' : ''].filter(Boolean)
+  const [title, detail] = {
+    down: ['No connection', `${s.offline ? 'This phone is offline.' : "Can't reach the game server."} Check Wi-Fi or mobile data. Your changes are kept here and sent when you're back.`],
+    connecting: ['Connecting…', 'Reaching the game server.'],
+    catching: ['Catching up…', "Getting the other phones' latest totals. Taps on other players wait a moment until it's done."],
+    sending: ['Sending…', `Your changes are on their way to ${andList(company)}.`],
+    live: ['Connected', `In the game with ${andList(company)}.`],
+    waiting: ['Connected', 'Nobody else is in this game yet. Share the code to invite them.'],
+  }[s.kind]
+  const kept = s.queuedFor.length && s.kind !== 'down'
+    ? ` Changes for ${andList(s.queuedFor)} are kept until ${s.queuedFor.length === 1 ? 'their phone is' : 'their phones are'} back.` : ''
+  $('conn-title').textContent = title
+  $('conn-detail').textContent = detail + kept
+  $('conn').classList.toggle('down', s.kind === 'down')
+  // The same dot as the header's
+  const dot = $('conn-dot')
+  dot.classList.toggle('live', s.kind !== 'down' && s.phones + s.tables > 0)
+  dot.classList.toggle('down', s.kind === 'down')
+  dot.classList.toggle('catching', s.kind === 'catching')
+  dot.classList.toggle('sending', s.kind === 'sending')
+  dot.classList.toggle('waiting', s.kind === 'waiting' || s.kind === 'connecting')
 }
 // Everyone in the game, at the bottom of the invite sheet: this phone first, then the phones
 // connected now (a table display with the seats it keeps for people without a phone), then
@@ -78,7 +107,7 @@ function renderWho() {
 }
 // Kept current while the sheet is open: the game becoming ready (soon after it's made), and
 // phones coming and going (less often, so a Remove button isn't redrawn under a finger)
-setInterval(() => { if ($('share-sheet').open) paintInvite() }, 250)
+setInterval(() => { if ($('share-sheet').open) { paintConn(); paintInvite() } }, 250)
 setInterval(() => { if ($('share-sheet').open) renderWho() }, 1000)
 
 $('share').onclick = openShare
