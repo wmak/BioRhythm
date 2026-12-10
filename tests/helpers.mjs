@@ -107,21 +107,29 @@ export async function openMenu(page) { await page.locator('#menu').click() }
 export async function closeSheet(page, id) { await page.locator(`#${id} .sheet-x`).click() }
 
 // A hostile phone: a raw connection to the room that sends whatever it's told, without running
-// the app. It joins as a real member (id `from`, default evil0001), so the room passes its
-// messages on as it would any phone's. The test server takes the id it claims (trustUid).
+// the app. It joins as a real member (id `from`, default evil0001; as a table with as: 'table'),
+// so the server treats it as it would any phone. The test server takes the id it claims
+// (trustUid). Changes it sends (ops) are made against the latest reset it heard of, unless the
+// message says otherwise.
 export const inject = (page, code, msg) => page.evaluate(async ([m, code]) => {
-  const {from = 'evil0001', at: _at, room: _room, ...rest} = m
+  const {from = 'evil0001', as = 'phone', profile, ...rest} = m
   window.__evil ??= {}
-  let s = window.__evil[code + ':' + from]
-  if (!s) {
-    s = new WebSocket(`ws://${location.host}/room/${code}`)
+  let e = window.__evil[code + ':' + from]
+  if (!e) {
+    const s = new WebSocket(`ws://${location.host}/room/${code}`)
     await new Promise((ok, fail) => { s.onopen = ok; s.onerror = fail })
-    const welcomed = new Promise(ok => { s.onmessage = e => { if (JSON.parse(e.data).type === 'welcome') ok() } })
-    s.send(JSON.stringify({type: 'hello', pv: 1, uid: from, secret: 'hostile-test-secret-' + from}))
+    e = {s, rewind: 0}
+    const welcomed = new Promise(ok => { s.onmessage = ev => {
+      const d = JSON.parse(ev.data)
+      if (d.game?.rewind) e.rewind = d.game.rewind
+      if (['welcome', 'full', 'nogame', 'taken', 'outdated'].includes(d.type)) ok()
+    } })
+    s.send(JSON.stringify({type: 'hello', pv: 2, uid: from, secret: 'hostile-test-secret-' + from, as, profile: profile ?? {name: from}}))
     await welcomed
-    window.__evil[code + ':' + from] = s
+    window.__evil[code + ':' + from] = e
   }
-  s.send(JSON.stringify(rest))
+  if (rest.type === 'ops' && Array.isArray(rest.ops)) rest.ops = rest.ops.map(o => ({base: e.rewind, ...o}))
+  if (rest.type) e.s.send(JSON.stringify(rest))
   await new Promise(r => setTimeout(r, 30)) // let it reach the room before the test looks
 }, [msg, code])
 // A code as the app shows it: K7Q-M3X

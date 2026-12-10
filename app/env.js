@@ -7,7 +7,10 @@ export const obs = window.obs ?? {log() {}, error() {}, span: (_n, _a, fn) => fn
 
 // Demo mode: ?demo (player view) or ?demo=table (table display). Loaded only when asked for,
 // so normal games never touch it.
-export const DEMO = new URLSearchParams(location.search).get('demo')
+// The demo's simulated players live in the local demo server (scripts/demo-bots.mjs), so the demo
+// only works on this machine.
+const HERE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+export const DEMO = HERE ? new URLSearchParams(location.search).get('demo') : null
 export const demo = DEMO === null ? null : await import('../demo.js')
 // Automated tests only (?testroom): test hooks in the server connection (app/serverroom.js) and
 // faster timers. The tests run against the local demo server's copy of the sync server.
@@ -23,7 +26,7 @@ export const APP_ID = 'biorhythm.wmak.io'
 export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 export const CODE_LEN = 6
 // Shown in two halves, K7Q-M3X, and typed with or without the dash
-// In the crowded header, only the first 3 letters (the invite sheet shows the whole code)
+// In the crowded header, only the first 3 letters (the connection page shows the whole code)
 export const shortCode = code => (code ?? '').slice(0, 3)
 export const showCode = code => code && code.length === CODE_LEN ? code.slice(0, 3) + '-' + code.slice(3) : code ?? ''
 // The sync server (server/worker.js). A page served from this machine uses the local demo
@@ -60,10 +63,17 @@ export const store = {
   },
   del: k => localStorage.removeItem(key(k))
 }
-// A demo starts clean each time (only its own frame's keys)
-if (demo) for (const k of Object.keys(localStorage)) if (k.includes(':DEMO') && (NS ? k.startsWith(`ns-${NS}|`) : !k.startsWith('ns-'))) localStorage.removeItem(k)
+// A demo starts clean each time: everything its frame kept for this demo game (its copy, changes
+// on their way, rolls already shown…), since the demo server starts the game afresh when it restarts
+if (demo) {
+  const code = demo.demoCode()
+  for (const k of Object.keys(localStorage)) {
+    if (!(NS ? k.startsWith(`ns-${NS}|`) : !k.startsWith('ns-'))) continue
+    if (k.endsWith(':' + code)) localStorage.removeItem(k)
+  }
+}
 
-// Every game leaves a few things on the phone (totals, Log, queued changes, ...), all under keys
+// Every game leaves a few things on the phone (its copy of the game, changes on their way, ...), all under keys
 // ending in its code. A game not opened for ROOM_KEEP_MS is forgotten when the app starts, so old
 // games don't fill the phone's storage. biorhythm:rooms remembers when each game was last used.
 const ROOM_KEEP_MS = 7 * 24 * 60 * 60 * 1000

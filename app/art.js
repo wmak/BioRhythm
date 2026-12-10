@@ -3,7 +3,7 @@ import {$, ART_FULL_PX, ART_THUMB_MAX_CHARS, ART_THUMB_PX, demo, safeArt, store,
 import {renderLookPreview, renderSwatches} from './lobby.js'
 import {renderMe} from './player.js'
 import {myArt, myCommanders, setMyArt} from './prefs.js'
-import {art, me, publish, put} from './sync.js'
+import {publish} from './sync.js'
 
 // ---------- Look: colour + commander art ----------
 export function renderArtStrip(el, urls, own = false) {
@@ -91,7 +91,7 @@ export function makeThumb(img) {
 export function setArt(i, value) {
   setMyArt([...myArt])
   myArt[i] = value
-  if (me) { me.cmdNames = myArt.map(a => a?.name ?? null); publish() }
+  publish() // my commanders' names go with my profile
   if (!store.set('biorhythm:art', myArt)) {
     // Storage full: keep only the small versions
     setMyArt(myArt.map(a => a && {full: a.thumb, thumb: a.thumb}))
@@ -108,7 +108,7 @@ export function setArt(i, value) {
 // The pictures kept on this phone (full, thumb) are for my own screen.
 export const artUrl = a => a?.url && safeArt(a.url) === a.url ? a.url : null
 export function publishArt() {
-  put(art, myArt.map(artUrl))
+  publish() // my profile carries the art's addresses
   fillArtUrls()
 }
 // Art chosen before its address was kept: look it up once by the commander's name (through the
@@ -128,7 +128,7 @@ export async function fillArtUrls() {
         store.set('biorhythm:art', myArt)
       }
     }
-    put(art, myArt.map(artUrl))
+    publish()
   } catch (err) { console.warn('art address', err) }
   artUrlsFilling = false
 }

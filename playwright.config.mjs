@@ -1,6 +1,6 @@
 import {defineConfig} from '@playwright/test'
 
-// Runs against the local demo server: its message bus stands in for the network (?testroom),
+// Runs against the local demo server, which runs the same game server as the real one (?testroom),
 // so no public relays are needed. Test pages run the app's waiting timers 10x faster (SPEED in
 // app/env.js), so the suite is CPU-bound. It uses Playwright's Chrome headless shell, much lighter
 // per page than full Chrome (install once: npx playwright install chromium-headless-shell), with

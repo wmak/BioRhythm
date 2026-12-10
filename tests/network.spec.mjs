@@ -31,6 +31,34 @@ for (const reload of [false, true]) test(`a revert reaches a sleeping phone${rel
   await expect(myLife(c)).toHaveText('20', {timeout: 10000})
 })
 
+const reopenLog = async page => {
+  if (await page.locator('#hist-sheet').isVisible()) await page.locator('#hist-sheet .sheet-x').click()
+  await page.locator('#hist-open').click()
+}
+
+test('a sleeping phone shows as reverted everywhere at once, and its later Log lines as undone', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), c = await phone(browser, 'Cat')
+  const code = await host(a)
+  await join(b, code); await join(c, code)
+  await expect(card(a, 'Cat')).toBeVisible(); await expect(card(b, 'Cat')).toBeVisible()
+  await wait(a, 3000)
+  await tapHalf(c.locator('#tap-plus'), 'right', 4)
+  await expect(card(a, 'Cat').locator('.l')).toHaveText('24')
+  await expect(card(b, 'Cat').locator('.l')).toHaveText('24')
+  await c.evaluate(() => { window.__offline = true })
+  await expect(card(a, 'Cat')).toHaveClass(/offline/, {timeout: 6000})
+  await revertToStart(a)
+  // Cat's phone is asleep, so it can't go back yet: everyone else shows it as it will be
+  await expect(card(a, 'Cat').locator('.l')).toHaveText('20')
+  await expect(card(b, 'Cat').locator('.l')).toHaveText('20')
+  await reopenLog(a)
+  await expect(a.locator('#hist-list .hist-row', {hasText: 'Cat +4'})).toHaveClass(/undone/)
+  // Back again, its own phone agrees
+  await c.evaluate(() => { window.__offline = false })
+  await expect(myLife(c)).toHaveText('20', {timeout: 10000})
+  await expect(card(a, 'Cat').locator('.l')).toHaveText('20')
+})
+
 test('a tap made before a revert, arriving after it, is dropped', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), c = await phone(browser, 'Cat')
   const code = await host(c)
@@ -74,45 +102,40 @@ test('a reset from a phone whose clock is an hour slow still reaches everyone', 
   await expect(myLife(a)).toHaveText('20')
 })
 
-test('malformed change requests are refused and don\'t break the owner\'s record', async ({browser}) => {
+test('malformed changes are refused and don\'t break anyone\'s total', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible()
   await wait(a, 1500)
   const ben = await uidOf(b)
-  const epoch = await b.evaluate(() => {
-    const k = Object.keys(localStorage).find(k => k.startsWith('biorhythm:room:'))
-    return JSON.parse(localStorage.getItem(k)).epoch
-  })
-  const req = data => inject(a, code, {type: 'req', name: 'adjust', rid: Math.random().toString(36), to: ben, from: 'evil', data: {to: ben, ...data}})
-  await req({d: -5, rid: 'f'.repeat(20000), epoch}) // oversized id: would bloat Ben's record
-  await req({d: -5, rid: 'abcdef0123456789'}) // no epoch
-  await req({d: -5, rid: '0123456789abcdef', epoch, kind: 'cmd', i: 0, src: 'x'.repeat(5000)}) // unknown source
+  const ops = list => inject(a, code, {type: 'ops', from: 'evil', ops: list})
+  await ops([{id: 'f'.repeat(20000), to: ben, kind: 'life', d: -5}]) // oversized id
+  await ops([{id: 'nobase01', to: ben, kind: 'life', d: -5, base: null}]) // made against no game
+  await ops([{id: 'badsrc01', to: ben, kind: 'cmd', i: 0, src: 'x'.repeat(5000), d: 5}]) // unknown source
+  await ops([{id: 'badkind1', to: ben, kind: 'eval', d: -5}, {id: 'nodelta1', to: ben, kind: 'life'}])
   await wait(b, 1500)
   await expect(myLife(b)).toHaveText('20')
-  // Ben's record still syncs normally
+  // Ben's total still changes normally
   await tapHalf(card(a, 'Ben'), 'left', 1)
   await expect(myLife(b)).toHaveText('19')
   await expect(card(a, 'Ben').locator('.l')).toHaveText('19')
 })
 
-test('a hostile record (bad shapes, script in art, a far-future epoch) breaks nothing', async ({browser}) => {
+test('a hostile profile (bad shapes, script in art) breaks nothing', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible()
-  const bad = {type: 'ustate', from: 'evil'}
-  await inject(a, code, {...bad, name: 'player', v: {name: 'Eve', color: 'red;background:url(x)', life: 'lots', epoch: 9e15, start: 20, cmd: {x: 'no'}, tax: 7, rids: 'nope'}})
-  await inject(a, code, {...bad, name: 'art', v: ['x) ; background: url(https://example.com/', {}]})
-  await inject(a, code, {...bad, name: 'hist', v: {not: 'a list'}})
-  await inject(a, code, {...bad, name: 'tseats', v: 'nope'})
+  await inject(a, code, {from: 'evil', profile: {name: 'Eve', color: 'red;background:url(x)', commanders: 'lots', cmdNames: {not: 'a list'},
+    art: ['x) ; background: url(https://example.com/', {}]}})
+  await inject(a, code, {from: 'evil', type: 'profile', profile: 'nope'})
   await expect(card(a, 'Eve')).toBeVisible()
   const artCss = await card(a, 'Eve').evaluate(el => [...el.querySelectorAll('*')].map(x => x.style.backgroundImage).join(''))
   expect(artCss).not.toContain('example.com')
   await a.locator('#hist-open').click()
   await a.locator('#hist-sheet .sheet-x').click()
-  // The far-future epoch wasn't adopted: a normal reset still works
+  // A normal reset still works
   await tapHalf(b.locator('#tap-minus'), 'left', 2)
   await b.locator('#reset-open').click()
   await b.locator('#reset').click()
@@ -121,7 +144,7 @@ test('a hostile record (bad shapes, script in art, a far-future epoch) breaks no
   await expect(card(b, 'Ann').locator('.l')).toHaveText('19')
 })
 
-test('a phone asleep through a restore shows "?" until it wakes', async ({browser}) => {
+test('a phone asleep through a restore shows its restored total at once, and wakes to it', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)
   await join(b, code)
@@ -136,7 +159,7 @@ test('a phone asleep through a restore shows "?" until it wakes', async ({browse
   await a.locator('#hist-open').click()
   await a.locator('#hist-list .hist-row.prev', {hasText: 'Ben −2'}).click()
   await a.locator('#revert-go').click()
-  await expect(card(a, 'Ben').locator('.l')).toHaveText('?')
+  await expect(card(a, 'Ben').locator('.l')).toHaveText('18')
   await b.evaluate(() => { window.__offline = false })
-  await expect(card(a, 'Ben').locator('.l')).toHaveText('18', {timeout: 10000})
+  await expect(myLife(b)).toHaveText('18', {timeout: 10000})
 })

@@ -1,73 +1,122 @@
-// One game room on the sync server: who is connected, the shared states, each player's own
-// states, and passing actions and requests between phones. Plain JavaScript with no Cloudflare
-// APIs, so the Cloudflare Worker (server/worker.js) and the local test server
-// (scripts/demo-server.mjs) run the same code.
+// One game room on the sync server. It keeps the game (server/game.js: every player's counters
+// and the Log), carries out every change anyone sends, and tells every phone what changed. Phones
+// send what the user did and draw what the room says, so a player whose phone is asleep is
+// changed at once and reads the result when it wakes. Plain JavaScript with no Cloudflare APIs,
+// so the Cloudflare Worker (server/worker.js) and the local test server (scripts/demo-server.mjs)
+// run the same code.
 //
 // The host gives it:
-//   store: {get(key), put(key, value), delete(key), keys(prefix)}, synchronous and persistent
-//          (a Durable Object's SQLite storage, or a Map in tests). A room survives the Durable
-//          Object sleeping between messages (hibernation) because everything lives here.
+//   store: {get(key), put(key, value, text?), delete(key), keys(prefix), batch?(fn)}, synchronous
+//          and persistent (a Durable Object's SQLite storage, or a Map in tests). text: the value
+//          as JSON, when the room has it already. batch: runs fn as one transaction (all of its
+//          writes or none). Any write may throw (the day's rows used up): the room carries on and
+//          tries again later (see save).
 //   conns(): the open connections, each {send(text), close(code, reason), meta}, where meta is
-//          what the room attached to it ({uid}) and is kept by the host across hibernation.
+//          what the room attached to it ({uid, v}; the host may add at, when it connected) and
+//          is kept by the host across hibernation
 //   trustUid: tests only. Accept the id a phone claims instead of deriving it from its secret.
-//   code: this room's code (a code of the wrong length is never a game).
-//   gate: the limits on strangers (the Worker's are per network, see Limiter in worker.js).
-//          Only asked about phones that aren't already in this game: a player is never limited.
-//          blocked(conn): async, null or {retryMs, why} to turn this phone away for now
-//          strike(conn): a wrong guess (a code nobody started, or starting one that's in use)
-//          create(conn): async, null or {retryMs} when this network has made too many games
+//   code: this room's code (a code of the wrong length is never a game)
+//   gate: the limits on strangers (blocked, strike, create; see Limiter in worker.js). strike
+//          counts a wrong guess and, like blocked, answers with the block if there is one. Only
+//          asked about phones that aren't already in this game: a player is never limited.
+//   groupMs: tests only. Quick taps join one Log line within this (test pages run 10x faster).
 //
-// What phones send (JSON):
-//   hello {pv, secret, create?, resume?, uid? (tests)}   first message on every connection; pv is
-//                                          the protocol version (see MIN_PV). create: start this
-//                                          game. resume: join it, or start it again if it has gone
-//                                          (a phone with a saved game whose room expired)
-//   state {name, v, seq}                    a shared state (the game); stamped by the server
-//   ustate {name, v}                        one of my own states (my record, my Log, my art…)
-//   action {name, data}                     to everyone else
-//   req {name, rid, to, data} / res {rid, to, value}   a request to one phone, and its answer
-//   kick {to}                               take another player out of the game (they can join again)
-// What the room sends:
-//   welcome {self, now, states, ustates, online}   a full snapshot, on every (re)connect
-//   nogame / taken / outdated                      then closes: unknown code, a code in use, or
-//                                                  a phone too old for this server (it refreshes)
-//   kicked {by}                                    then closes: another player took this one out
-//   limited {retryMs, why}                         then closes: too many wrong codes ('guesses')
-//                                                  or new games ('creates') from this network
-//   state {name, v, at, by, seq} / ustate {from, name, v}
-//   join {userId} / left {userId}
-//   action {name, data, from} / req {name, rid, data, from} / res {rid, value, from}
+// Phones send (JSON):
+//   hello {pv, secret, as: 'phone'|'table', profile, create?, start?, ledger?, resume?, seed?}
+//          first on every connection. create: start this game. resume: join it, or bring it
+//          back from seed (this phone's copy) if it has expired.
+//          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
+//   ops {ops: [{id, to, kind, d, src?, i?, base, tt}]}   changes to anyone's counters
+//   profile {profile} · break {on} · call {to} · mode {ledger} · roll {sides} · pick {mode, asker?}
+//   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
+//   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
+//   connection of its own. The player (with a table's seats) leaves as with leave; the answer is
+//   always bye, then the room closes the connection (see bye).
+//   seat {act: add|rename|color|remove, seat?, name?, color?}   a table's own seats
+//   kick {to} · leave {ops?}   (ops: the leaver's changes still on their way, carried out first)
+//   Every message but ops and hello carries an id (as a change does). The room answers it with an
+//   ack {id, ok, why?} and remembers it with the sender's changes: sent again (the answer was
+//   lost), it's answered {ok: true, dup: true} and not carried out twice.
+// The room sends:
+//   welcome {v: 2, self, now, online, game, players, log, mine}   everything, on every connect.
+//          mine: the ids (changes and messages) of this phone's that the room has carried out
+//   reload {…same, ack?}   to everyone after a reset or restore, or when a newer copy of the game
+//          replaced the one the room had brought back
+//   upd {seq, game?, players?: {id: player|null}, log?, dropped?, ack?}   what one message changed
+//   saved {mark}   everything up to that change is stored (phones keep theirs until then)
+//   join {userId} / left {userId}   who is connected (players stay in the game either way)
+//   nogame / taken / outdated / full / kicked {by} / limited {retryMs, why} / bye   then closes
 //
-// Like the peer-to-peer version it replaces, a player's own states last only while they're
-// connected: when they drop off, the others are told they left and forget them.
+// Pages from before the game server (protocol 1) are told to refresh, and a game that server saved
+// is wiped the first time it's touched: games start fresh.
+import {Game, okId, PLAYERS_MAX} from './game.js'
 
 export const ROOM_TTL_MS = 24 * 60 * 60 * 1000 // a room is deleted this long after its last activity
-
-// Versions. Two separate things:
-// - PROTOCOL (pv): the message format. A phone says which it speaks in hello. Raise MIN_PV only
-//   once the app that speaks the new one is live (deploy the server first, accepting both); a
-//   phone below it is told 'outdated' and refreshes. Bump the app's pv (app/serverroom.js) when
-//   the messages change in a way older code can't handle, or when a game state's shape changes
-//   in a way older phones can't read (so they must refresh before writing the old shape).
-// - SCHEMA: how a room is saved. A room is kept up to 24 hours, so a newer server must read what
-//   an older one saved: reads are tolerant, and upgrade() brings an older save up to date.
-// The game states themselves pass through untouched; the app adds fields as optional and reads
-// older shapes.
-export const MIN_PV = 1
-export const SCHEMA = 1
-export const MAX_MESSAGE_BYTES = 48 * 1024 // the app's largest state (art) is 42 KB
+// PROTOCOL (pv): the message format. A phone says which it speaks in hello. Raise MIN_PV only once
+// the app that speaks the new one is live. SCHEMA: how a room is saved (a newer server must read
+// what an older one saved, see load).
+export const MIN_PV = 2
+export const PROTOCOL = 2
+export const SCHEMA = 2
+export const MAX_MESSAGE_BYTES = 48 * 1024
 export const CODE_LEN = 6 // older 4-letter codes can never be a game on the server
-// Messages per connection: holding a button for 10 s sends about 85 (a change every 350 ms is
-// two saved states, or a request and its answer); pings don't count (the Worker answers them)
+// Messages per connection, and per player (connecting again doesn't start afresh): a phone sends
+// its taps every 300 ms at most, so about 34 in 10 s of holding a button; pings don't count (the
+// Worker answers them)
 const BUDGET = 150, BUDGET_MS = 10000
-// Saved rows cost (the free plan allows 100,000 written a day), so states are kept in memory and
-// saved in batches, each key once. Players' own states wait up to 10 s: if the server restarts
-// first, every phone sends its own again when it reconnects. Shared states (the game) wait only
-// a second, since no phone sends those again. The room stays awake while a save is waiting.
-const SAVE_MS = 10000, SAVE_SHARED_MS = 1000
-const MAX_NAMES = 12 // different states per player, and shared states per room (the app uses 7)
-const NAME_RE = /^[a-z]{1,16}$/i
+// Rows written cost (the free plan allows 100,000 a day), so a change, a roll, a new player… is
+// saved with whatever else happens in the next few seconds: the room is two rows (its state and
+// the Log's newest chunk), whatever the number of players. Phones keep their changes until they
+// hear they were saved, and send them again if the room restarted first. A reset, revert or
+// restore rewrites history, and a roll or pick mustn't come out differently after a restart, so
+// those are stored before anyone hears of them; a new room, a rebuilt one and a player leaving
+// are saved soon, never more than one save a second. Those stored first don't wait for that
+// second (a roll would show up to a second late): they have limits of their own per room (see
+// CAPS), which bound their rows. A save writes only the rows whose contents changed.
+export const SAVE_MS = 5000
+export const SAVE_GAP_MS = 1000
+// A save that failed (the day's rows used up, or the storage briefly unavailable) is tried again
+// after 2 s, then 4, 8… up to 5 minutes; never in a loop. What it held is kept until then.
+export const RETRY_MS = 2000, RETRY_MAX_MS = 5 * 60 * 1000
+const CHUNK = 100 // Log events per saved row…
+// …but never a row longer than this (Cloudflare refuses one over 2 MB): a chunk of long lines (a
+// revert holds every player's counters, up to ~30 kB with 48 players and 16 commanders each) is
+// split into parts. Counted in characters, so even all 3-byte characters stay under 800 kB.
+export const ROW_CHARS = 256 * 1024
+// Saves stored before anyone hears (above), per room: each costs a save of its own (2 or 3 rows),
+// so one phone tapping reset or roll over and over could use up the day's rows. Beyond these
+// they're refused 'busy' (the phone sends it again later). Real play never comes close: a reset or
+// a revert now and then, a few rolls in a row for a coin-flip card. Rows written by one room
+// (measured with the bench in tests/server.spec.mjs, a long game, a change every second): about
+// 21 a minute from the 5-second batches alone; every kind flat out besides (resets and reverts 6
+// a minute, rolls and picks 6 a minute), about 44, so under 64,000 a day for a room played
+// non-stop for 24 hours. A newer copy replacing a rebuilt room counts as a reset (see hello).
+// join: phones new to a game that already exists (its meta row at once, a save soon after); every
+// player can join at the start, then one a minute, so fresh secrets can't write rows without end.
+// Saved with the game's state (written by those saves anyway), so a room waking from hibernation
+// carries on where it was rather than starting with a full burst.
+export const CAPS = {rewind: {burst: 3, everyMs: 10000}, dice: {burst: 6, everyMs: 10000}, join: {burst: PLAYERS_MAX, everyMs: 60000}}
+const CAP_OF = {reset: 'rewind', revert: 'rewind', restore: 'rewind', roll: 'dice', pick: 'dice'}
 const ID_RE = /^[\w.-]{1,40}$/
+const strip = e => { const {s, ...rest} = e; return rest }
+const chunkOf = n => Math.floor(n / CHUNK)
+// A Log's saved rows: prefix + chunk + ':' + part, oldest first
+const rowKey = (prefix, k, j) => `${prefix}${k}:${j}`
+const rowOrder = (prefix, key) => key.slice(prefix.length).split(':').map(Number)
+// One chunk's events as rows of at most ROW_CHARS ({value, text}), filled from the chunk's start,
+// so a line added at the end changes only the last one
+function parts(events) {
+  const out = []
+  let cur = [], texts = [], size = 2
+  for (const e of events) {
+    const t = JSON.stringify(e)
+    if (cur.length && size + t.length + 1 > ROW_CHARS) { out.push({value: cur, text: '[' + texts.join(',') + ']'}); cur = []; texts = []; size = 2 }
+    cur.push(e); texts.push(t); size += t.length + 1
+  }
+  if (cur.length) out.push({value: cur, text: '[' + texts.join(',') + ']'})
+  return out
+}
+const clean = () => ({state: false, chunks: new Set(), prev: false, all: false})
 
 // A phone's id: the first 22 characters of base62(SHA-256(its secret)). Nobody can use someone
 // else's id without their secret. The phone works out the same id itself (app/serverroom.js).
@@ -82,75 +131,234 @@ export async function uidOf(secret) {
 }
 
 export class RoomCore {
-  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}}) {
+  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}, saveMs = SAVE_MS, groupMs = null}) {
     this.store = store
     this.code = code
     this.gate = {blocked: async () => null, strike: () => {}, create: async () => null, ...gate}
     this.conns = conns
     this.trustUid = trustUid
     this.now = now
+    this.saveMs = saveMs
+    this.groupMs = groupMs
     this.budgets = new WeakMap()
-    this.unsaved = new Map() // key -> value (undefined: delete), not yet in the store
-    this.saveTimer = null; this.saveAt = Infinity
+    this.uidBudgets = new Map()
+    this.g = null // the Game, read from the store when first needed
+    this.dirty = clean()
+    this.saveTimer = null
+    this.saveDue = 0
+    this.lastSave = -Infinity
+    // What's stored, row by row (key -> JSON), so a save writes only what changed
+    this.rows = new Map()
+    // The room's meta when writing it failed: kept here, and written with the next save
+    this.metaNext = null
+    this.failures = 0 // saves that failed in a row (see RETRY_MS)
+    this.retryAt = 0 // no save before this
+    this.caps = {} // see CAPS
+    // Messages waiting for a save to finish (see hold), or null
+    this.held = null
   }
-  // The game's states (s:… shared, u:id:… each player's own), through the unsaved changes
-  get(k) { return this.unsaved.has(k) ? this.unsaved.get(k) : this.store.get(k) }
-  keys(prefix) {
-    const out = new Set(this.store.keys(prefix))
-    for (const [k, v] of this.unsaved) if (k.startsWith(prefix)) { if (v === undefined) out.delete(k); else out.add(k) }
-    return [...out]
-  }
-  put(k, v) {
-    this.unsaved.set(k, v)
-    const at = Date.now() + (k.startsWith('s:') ? SAVE_SHARED_MS : SAVE_MS)
-    if (at >= this.saveAt) return
-    clearTimeout(this.saveTimer)
-    this.saveAt = at
-    this.saveTimer = setTimeout(() => this.save(), at - Date.now())
-  }
-  delete(k) { this.put(k, undefined) }
-  save() {
-    this.discard(true)
-    for (const [k, v] of this.unsaved) { if (v === undefined) this.store.delete(k); else this.store.put(k, v) }
-    this.unsaved.clear()
-  }
-  // Forget what's waiting to be saved (the room is being deleted), or with keep just the timer
-  discard(keep = false) { clearTimeout(this.saveTimer); this.saveTimer = null; this.saveAt = Infinity; if (!keep) this.unsaved.clear() }
 
-  exists() { return !!this.store.get('meta') }
-  // A room saved by an older server: bring it up to date. (Schema 1 is the first; a future change
-  // adds a step here, e.g. if (meta.schema < 2) { …move keys…; meta.schema = 2 }.)
-  upgrade() {
-    const meta = this.store.get('meta')
-    if (!meta || (meta.schema ?? 1) >= SCHEMA) return
-    this.store.put('meta', {...meta, schema: SCHEMA})
+  // ---------- Storage ----------
+  meta() { return this.metaNext ?? this.store.get('meta') }
+  // The room's members and last activity. A write that fails is kept and tried again with the
+  // next save: it never stops a message from being answered.
+  setMeta(m) {
+    this.metaNext = m
+    try { this.store.put('meta', m); this.metaNext = null } catch (err) { this.failed(err) }
   }
-  // Own states of phones that aren't connected (left behind if a restart lost their goodbye)
-  sweep() {
-    const online = this.online()
-    for (const k of this.keys('u:')) if (!online.has(k.split(':')[1])) this.delete(k)
+  // Saved by the server before the game server (a plain relay between phones)
+  isOld() { const m = this.meta(); return !!m && (m.schema ?? 1) < SCHEMA }
+  load() {
+    if (this.g) return this.g
+    // Every row the game has, kept as stored (see rows)
+    this.rows = new Map()
+    for (const k of ['state', ...this.store.keys('log:'), ...this.store.keys('prev:')]) {
+      const v = this.store.get(k)
+      if (v !== undefined) this.rows.set(k, JSON.stringify(v))
+    }
+    const st = this.rows.has('state') ? JSON.parse(this.rows.get('state')) : null
+    if (!st || this.isOld()) return null
+    const log = this.readLog('log:'), prevLog = this.readLog('prev:')
+    this.firstSaved = log[0]?.n ?? null
+    if (st.caps && typeof st.caps === 'object') this.caps = st.caps
+    this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {},
+      prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched})
+    if (this.groupMs) this.g.groupMs = this.groupMs
+    return this.g
   }
-  // The last time anything happened, for deleting idle rooms
+  readLog(prefix) {
+    const keys = [...this.rows.keys()].filter(k => k.startsWith(prefix)).map(k => [k, rowOrder(prefix, k)])
+    keys.sort(([, a], [, b]) => a[0] - b[0] || (a[1] || 0) - (b[1] || 0))
+    return keys.flatMap(([k]) => JSON.parse(this.rows.get(k)))
+  }
+  // Save with the next batch, or (store, now) as soon as allowed
+  changed(out) {
+    this.dirty.state = true
+    for (const e of out?.log ?? []) this.dirty.chunks.add(chunkOf(e.n))
+    for (const n of out?.dropped ?? []) this.dirty.chunks.add(chunkOf(n))
+    if (out?.reset) { this.dirty.prev = true; this.dirty.all = true }
+    if (out?.store || out?.now) {
+      // (stored first: tried at once even while a failed save's retry is due, as everything
+      // waits for it; CAPS bound how often)
+      const wait = (out?.store ? 0 : Math.max(this.lastSave + SAVE_GAP_MS, this.retryAt)) - this.now()
+      if (wait <= 0) this.save(); else this.saveIn(wait)
+      return
+    }
+    this.saveIn(this.saveMs)
+  }
+  // A save in ms (never before a failed one's retry is due), unless one is due sooner
+  saveIn(ms) {
+    const due = Math.max(this.now() + ms, this.retryAt)
+    if (this.saveTimer && this.saveDue <= due) return
+    clearTimeout(this.saveTimer)
+    this.saveDue = due
+    this.saveTimer = setTimeout(() => this.save(), due - this.now())
+  }
+  // A write failed: try again later, waiting longer each time
+  failed(err) {
+    this.failures++
+    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1))
+    console.warn(`room ${this.code ?? ''}: save failed (${err?.message}), trying again in ${wait / 1000} s`)
+    this.retryAt = this.now() + wait
+    this.saveIn(wait)
+  }
+  // Whatever is sent from now until the next save waits for it. For a reset, revert or restore
+  // (and a roll or pick): it's saved at once (also while a failed save waits to be tried again), and
+  // nobody may hear of it before it is stored (a restart in between would leave phones with a game that never was). Everything
+  // after it waits too, so phones still hear things in order. A restart before the save drops
+  // what waited along with the change (see discard). A save that fails still lets everything go
+  // out: the change stays in the game and is stored by the next save that works (a restart
+  // before then loses it, as it does any unsaved change). Holding it back instead would stall
+  // the whole room, acks included, for as long as writes fail (until midnight UTC, when it's the
+  // day's rows), and taking it back would need undoing it.
+  hold() { this.held ??= [] }
+  release() { const held = this.held; this.held = null; for (const go of held ?? []) go() }
+  // Something to do once what's held has gone out (closing a connection after its last message)
+  later(fn) { if (this.held) this.held.push(fn); else fn() }
+  // Never throws (it runs from timers too): a failure is retried later, see failed
+  save() {
+    clearTimeout(this.saveTimer); this.saveTimer = null
+    const g = this.g, game = !!g && this.dirty.state
+    if (!game && !this.metaNext) { this.release(); return }
+    this.lastSave = this.now()
+    let writes, first
+    try {
+      writes = new Map() // key -> {value, text} to write, or null to delete
+      if (this.metaNext) writes.set('meta', {value: this.metaNext})
+      if (game) {
+        const s = g.s
+        const want = (key, value, text = JSON.stringify(value)) => { if (this.rows.get(key) !== text) writes.set(key, {value, text}) }
+        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps,
+          prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
+        // The Log's chunks: the ones that changed (the first one also when a very long Log drops
+        // its oldest lines), and none left over from a reset or a trimmed start
+        first = s.log[0]?.n ?? null
+        const chunks = new Set(this.dirty.chunks)
+        if (first !== this.firstSaved && first !== null) chunks.add(chunkOf(first))
+        this.logRows('log:', s.log, this.dirty.all ? null : chunks, want, writes)
+        if (this.dirty.prev) this.logRows('prev:', s.prev?.log ?? [], null, want, writes)
+      }
+      const run = () => { for (const [k, w] of writes) { if (w) this.store.put(k, w.value, w.text); else this.store.delete(k) } }
+      if (this.store.batch) this.store.batch(run); else run()
+    } catch (err) {
+      // Nothing is marked saved: it's all written again next time. What waited goes out (see hold).
+      this.failed(err)
+      this.release()
+      return
+    }
+    for (const [k, w] of writes) { if (k === 'meta') this.metaNext = null; else if (w) this.rows.set(k, w.text); else this.rows.delete(k) }
+    this.failures = 0; this.retryAt = 0
+    if (game) { this.firstSaved = first; this.dirty = clean() }
+    this.release()
+    if (game) this.toAll({type: 'saved', mark: g.game.mark})
+  }
+  // The rows of one Log (current or previous game) to write, for the chunks in only (all if null);
+  // the other chunks' rows stay, and rows no longer needed are deleted
+  logRows(prefix, log, only, want, writes) {
+    const byChunk = new Map()
+    for (const e of log) { const k = chunkOf(e.n); if (!byChunk.has(k)) byChunk.set(k, []); byChunk.get(k).push(e) }
+    const keep = new Set()
+    for (const [k, events] of byChunk) {
+      if (only && !only.has(k)) { for (const key of this.rows.keys()) if (key.startsWith(prefix) && rowOrder(prefix, key)[0] === k) keep.add(key); continue }
+      parts(events).forEach((part, j) => { const key = rowKey(prefix, k, j); keep.add(key); want(key, part.value, part.text) })
+    }
+    for (const key of this.rows.keys()) if (key.startsWith(prefix) && !keep.has(key)) writes.set(key, null)
+  }
+  // Forget what's waiting to be saved, and the messages waiting for it (the room is being
+  // deleted, or restarting), or with keep just the timer
+  discard(keep = false) {
+    clearTimeout(this.saveTimer); this.saveTimer = null
+    if (!keep) { this.g = null; this.dirty = clean(); this.held = null; this.metaNext = null; this.rows = new Map(); this.failures = 0; this.retryAt = 0 }
+  }
+  // Everything deleted; false if the storage refused
+  wipe() {
+    this.discard()
+    try { for (const k of this.store.keys('')) this.store.delete(k); return true } catch (err) { console.warn('wipe failed', err?.message); return false }
+  }
+  exists() { return !!this.meta() }
   touch() {
-    const meta = this.store.get('meta')
-    if (meta && this.now() - (meta.active ?? 0) > 60000) this.store.put('meta', {...meta, active: this.now()})
+    const meta = this.meta()
+    if (meta && this.now() - (meta.active ?? 0) > 60000) this.setMeta({...meta, active: this.now()})
   }
   expired() {
-    const meta = this.store.get('meta')
+    const meta = this.meta()
     return !meta || this.now() - (meta.active ?? 0) > ROOM_TTL_MS
   }
-  // Everything this room holds, gone
-  wipe() { this.discard(); for (const k of this.store.keys('')) this.store.delete(k) }
+  // Room left for one more store-first save of this kind (see CAPS)
+  cap(name) {
+    const c = CAPS[name], now = this.now()
+    const b = this.caps[name] ??= {left: c.burst, at: now}
+    b.left = Math.min(c.burst, b.left + (now - b.at) / c.everyMs)
+    b.at = now
+    return b
+  }
 
+  // ---------- Connections ----------
   online() {
     const out = new Map() // uid -> conn
     for (const c of this.conns()) if (c.meta?.uid) out.set(c.meta.uid, c)
     return out
   }
-  send(conn, msg) { try { conn.send(JSON.stringify(msg)) } catch {} }
-  others(uid, msg) {
-    const text = JSON.stringify(msg)
-    for (const c of this.conns()) if (c.meta?.uid && c.meta.uid !== uid) { try { c.send(text) } catch {} }
+  // Messages to players wait while a save is held (see hold); a connection not in the game yet
+  // (refused before its hello finished) is answered at once, as it's closed straight after.
+  // Recipients and text are fixed when sent, not when it goes out.
+  send(conn, msg) { this.deliver(conn.meta?.uid ? [conn] : null, [conn], JSON.stringify(msg)) }
+  toAll(msg, except) {
+    const list = [...this.conns()].filter(c => c.meta?.uid && c !== except)
+    this.deliver(list, list, JSON.stringify(msg))
+  }
+  deliver(holdable, list, text) {
+    const go = () => { for (const c of list) { try { c.send(text) } catch {} } }
+    if (this.held && holdable) this.held.push(go); else go()
+  }
+  spend(conn) {
+    const b = this.refill(this.budgets.get(conn))
+    this.budgets.set(conn, b)
+    return this.take(b)
+  }
+  spendUid(uid) {
+    const b = this.refill(this.uidBudgets.get(uid))
+    this.uidBudgets.set(uid, b)
+    // (players whose budget is full again need no entry)
+    if (this.uidBudgets.size > 1000) for (const [k, v] of this.uidBudgets) if (this.refill(v).left >= BUDGET) this.uidBudgets.delete(k)
+    return this.take(b)
+  }
+  refill(b) {
+    const now = this.now()
+    b ??= {left: BUDGET, at: now}
+    b.left = Math.min(BUDGET, b.left + (now - b.at) * BUDGET / BUDGET_MS)
+    b.at = now
+    return b
+  }
+  take(b) {
+    if (b.left < 1) return false
+    b.left -= 1
+    return true
+  }
+  // The game as phones see it
+  gameView() { const g = this.g; return {...g.game, prevId: g.s.prev?.id ?? null, prevStart: g.s.prev?.start ?? null, floor: g.s.floor?.n ?? 0} }
+  welcomeFor(uid, type = 'welcome') {
+    return {type, v: PROTOCOL, self: uid, now: this.now(), online: [...this.online().keys()], ...this.g.welcome(uid), game: this.gameView()}
   }
 
   // A message arrived. Returns nothing; problems close the connection.
@@ -163,34 +371,59 @@ export class RoomCore {
     if (!m || typeof m !== 'object') return
     const uid = conn.meta?.uid
     if (!uid) { if (m.type === 'hello') await this.hello(conn, m); else conn.close(4400, 'hello first'); return }
+    if (!this.spendUid(uid)) { conn.close(4429, 'too many messages'); return }
+    if (!this.load()) { conn.close(4404, 'no such game'); return }
     this.touch()
-    if (m.type === 'state' && NAME_RE.test(m.name)) {
-      const prev = this.get('s:' + m.name)
-      if (!prev && this.keys('s:').length >= MAX_NAMES) return
-      const at = Math.max(this.now(), (prev?.at ?? 0) + 1)
-      this.put('s:' + m.name, {v: m.v, at})
-      // To everyone, the sender too: its copy waits for this to know where its write landed
-      const out = JSON.stringify({type: 'state', name: m.name, v: m.v, at, by: uid, seq: m.seq})
-      for (const c of this.conns()) if (c.meta?.uid) { try { c.send(out) } catch {} }
-    } else if (m.type === 'ustate' && NAME_RE.test(m.name)) {
-      const k = `u:${uid}:${m.name}`
-      if (this.get(k) === undefined && this.keys(`u:${uid}:`).length >= MAX_NAMES) return
-      this.put(k, m.v)
-      this.others(uid, {type: 'ustate', from: uid, name: m.name, v: m.v})
-    } else if (m.type === 'action' && NAME_RE.test(m.name)) {
-      this.others(uid, {type: 'action', name: m.name, data: m.data, from: uid})
-    } else if ((m.type === 'req' || m.type === 'res') && ID_RE.test(m.to ?? '') && ID_RE.test(m.rid ?? '')) {
-      const to = this.online().get(m.to)
-      if (to) this.send(to, m.type === 'req' ? {type: 'req', name: m.name, rid: m.rid, data: m.data, from: uid} : {type: 'res', rid: m.rid, value: m.value, from: uid})
-      else if (m.type === 'req') this.send(conn, {type: 'res', rid: m.rid, from: m.to}) // nobody to ask: no answer
-    } else if (m.type === 'kick' && ID_RE.test(m.to ?? '') && m.to !== uid) {
-      // Their connection closes and the others are told they left (see closed). Nothing stops
-      // them joining again: it's a way to clear someone out, not a ban.
-      const to = this.online().get(m.to)
-      if (to) { this.send(to, {type: 'kicked', by: uid}); to.close(4403, 'removed'); this.closed(to) }
-    } else if (m.type === 'leave') {
-      conn.close(1000, 'left')
+    // Too many saves of their own lately (see CAPS): not now (a resend of one already carried
+    // out is still answered as one)
+    const cap = CAP_OF[m.type]
+    if (cap && !this.g.done(uid, m.id) && this.cap(cap).left < 1) {
+      const out = Game.out()
+      if (okId(m.id)) out.acks.push({id: m.id, ok: false, why: 'busy'})
+      this.publish(conn, uid, out)
+      return
     }
+    const out = this.g.apply(uid, m, this.now())
+    if (out.error) console.warn('game error', out.error?.message)
+    if (cap && out.store) this.cap(cap).left -= 1
+    this.publish(conn, uid, out)
+    if (m.type === 'kick' && out.removed.includes(m.to)) {
+      const to = this.online().get(m.to)
+      if (to) { this.send(to, {type: 'kicked', by: uid}); this.later(() => { to.close(4403, 'removed'); this.closed(to) }) }
+    }
+    if (m.type === 'leave') this.later(() => conn.close(1000, 'left'))
+  }
+  // Tell everyone what one message changed (the sender also hears which of its changes landed)
+  publish(conn, uid, out) {
+    // History rewritten: nobody hears of it (or of anything after it) until it's stored
+    if (out.store) this.hold()
+    if (out.reset) {
+      // A new game (a reset or restore): everyone gets all of it again
+      for (const [id, c] of this.online()) this.send(c, {...this.welcomeFor(id, 'reload'), ...(c === conn ? {ack: out.acks} : {})})
+      this.changed(out)
+      return
+    }
+    const players = {}
+    for (const id of out.players) players[id] = this.g.view(id)
+    for (const id of out.removed) players[id] = null
+    const upd = {type: 'upd', seq: this.g.game.seq,
+      ...(out.game ? {game: this.gameView()} : {}),
+      ...(Object.keys(players).length ? {players} : {}),
+      ...(out.log.length ? {log: out.log.map(strip)} : {}),
+      ...(out.dropped?.length ? {dropped: out.dropped} : {})}
+    const news = Object.keys(upd).length > 2
+    if (news) this.toAll(upd, conn)
+    if (conn && (news || out.acks.length)) this.send(conn, {...upd, ...(out.acks.length ? {ack: out.acks} : {})})
+    if (news || out.acks.some(a => a.ok && !a.dup)) this.changed(out)
+  }
+  // A room brought back from a phone's copy, replaced by a newer copy: only while nothing at all
+  // has happened in it (the copy would undo it), only by a later copy (seq), and never by a copy
+  // of this very room (a phone that connected after it came back carries its run). A copy without
+  // a run can't be told apart from this room's, so it never replaces it.
+  newerCopy(seed) {
+    const s = this.g.s, sg = seed?.game
+    if (!s.untouched || !s.built || !sg || typeof sg !== 'object') return false
+    return typeof sg.run === 'string' && sg.run !== this.g.game.run && Number.isInteger(sg.seq) && sg.seq > s.built.seq
   }
 
   async hello(conn, m) {
@@ -198,67 +431,151 @@ export class RoomCore {
     if (this.trustUid && typeof m.uid === 'string' && ID_RE.test(m.uid)) uid = m.uid
     else if (typeof m.secret === 'string' && m.secret.length >= 16 && m.secret.length <= 100) uid = await uidOf(m.secret)
     else { conn.close(4400, 'no secret'); return }
-    // Too old for this server: refresh first (missing pv: older than versioning)
     if (!(Number.isInteger(m.pv) && m.pv >= MIN_PV)) { this.send(conn, {type: 'outdated'}); conn.close(4426, 'outdated'); return }
+    // Reconnecting again and again doesn't refill a player's budget
+    if (!this.spendUid(uid)) { conn.close(4429, 'too many messages'); return }
+    if (m.bye) return this.bye(conn, uid, m)
     const nogame = () => { this.send(conn, {type: 'nogame'}); conn.close(4404, 'no such game') }
     const limited = (retryMs, why) => { this.send(conn, {type: 'limited', retryMs: Math.max(0, Math.round(retryMs)), why}); conn.close(4429, 'limited') }
-    // An old 4-letter code: never a game here, and not a guess either
     const code = this.code ?? conn.meta?.code
     if (code && code.length !== CODE_LEN) return nogame()
-    this.upgrade()
-    let meta = this.store.get('meta')
+    // A game saved before the game server: it starts fresh (as if it had never been)
+    if (this.isOld() && !this.wipe()) { conn.close(1013, 'try again later'); return }
+    let meta = this.meta()
     const member = !!meta?.members?.includes(uid)
-    // Strangers only: someone already in this game always gets back in
+    // Strangers only: someone already in this game always gets back in. A hello that will be a
+    // wrong guess (see below) is checked and counted in one call (strike), so a burst of guesses
+    // to many codes at once can't all be let through before any of them is counted. A hello to a
+    // code that isn't a game is always one, also when it creates: creating is limited to a few an
+    // hour anyway, and past that limit a create would otherwise say whether a code is live without
+    // ever counting the misses.
+    let struck = false
     if (!member) {
-      const block = await this.gate.blocked(conn)
+      struck = this.load() ? !!(m.create && !m.resume) : true
+      const block = struck ? await this.gate.strike(conn) : await this.gate.blocked(conn)
       if (block) return limited(block.retryMs, block.why ?? 'guesses')
-      meta = this.store.get('meta') // the room may have changed while the limiter answered
+      meta = this.meta() // the room may have changed while the limiter answered
     }
-    if (!meta) {
+    const now = this.now()
+    let made = false
+    // A phone new to a game that exists (see CAPS: join)
+    const newcomer = !member && !!this.load() && !this.g.player(uid)
+    if (!this.load()) {
       // Only creating makes a room: a code nobody created is refused, so guessing codes finds
-      // nothing. resume starts a game again for a phone that had it (it expired); either way it
-      // counts against this network's new games, not as a guess.
-      if (!m.create && !m.resume) { this.gate.strike(conn); return nogame() }
+      // nothing. resume brings back a game that expired, from this phone's copy; either way it
+      // counts against this network's new games. A resume that finds no game is a guess too (a
+      // phone brings back few games; a script setting resume mustn't skip the limit on guesses).
+      if (!m.create && !struck) this.gate.strike(conn)?.catch?.(() => {})
+      if (!m.create && !m.resume) return nogame()
       const wait = await this.gate.create(conn)
       if (wait) return limited(wait.retryMs, 'creates')
-      meta = this.store.get('meta')
+      if (!this.load()) {
+        this.g = m.resume && m.seed ? Game.fromSeed(m.seed, now) : Game.create({id: now, start: m.start, ledger: m.ledger, now})
+        if (this.groupMs) this.g.groupMs = this.groupMs
+        this.dirty.all = true
+        made = true
+      }
+    } else if (m.create && !m.resume && !member) {
+      // Starting a game whose code is in use: refused, and a wrong guess (it says the code is live)
+      if (!struck) this.gate.strike(conn)?.catch?.(() => {})
+      this.send(conn, {type: 'taken'}); conn.close(4409, 'code in use'); return
+    } else if (newcomer && this.cap('join').left < 1) {
+      return limited((1 - this.cap('join').left) * CAPS.join.everyMs, 'joins')
+    } else if (m.resume && this.newerCopy(m.seed) && this.cap('rewind').left >= 1) {
+      // Brought back from one phone's copy and nothing has happened since: a newer copy wins.
+      // Players the room had that the copy hasn't stay. Everyone connected gets the whole game
+      // again, once it's stored (a save of its own, so it counts as a reset, see CAPS; past the
+      // cap the phone simply joins the game as it is).
+      this.cap('rewind').left -= 1
+      this.g = Game.fromSeed(m.seed, now, this.g.players)
+      if (this.groupMs) this.g.groupMs = this.groupMs
+      this.dirty.all = true; this.dirty.prev = true
+      this.hold()
+      for (const [id, c] of this.online()) this.send(c, this.welcomeFor(id, 'reload'))
+      this.changed({store: true})
     }
-    // Starting a game whose code is in use: refused, and a wrong guess (it says the code is live)
-    if (meta && m.create && !m.resume && !member) { this.gate.strike(conn); this.send(conn, {type: 'taken'}); conn.close(4409, 'code in use'); return }
+    const before = JSON.stringify(this.g.player(uid) ?? null)
+    const out = Game.out()
+    const player = this.g.join(uid, m.as, m.profile, out)
+    if (!player) {
+      // A game made just now for this phone (brought back from its copy, without it): not kept,
+      // or it would be a game with no members that nobody could start under this code
+      if (made) this.discard()
+      this.send(conn, {type: 'full'}); conn.close(4413, 'game full'); return
+    }
+    if (newcomer) this.cap('join').left -= 1
+    // The room's members and last activity: written only when they change (a phone waking up
+    // and reconnecting costs nothing to store), and only for a phone that got in
     const members = meta?.members ?? []
-    if (!members.includes(uid)) members.push(uid)
-    this.store.put('meta', {schema: SCHEMA, created: meta?.created ?? this.now(), active: this.now(), members: members.slice(-200)})
+    if (!meta || !members.includes(uid) || now - (meta.active ?? 0) > 60000) {
+      if (!members.includes(uid)) members.push(uid)
+      // At most 200: those no longer in the game go first, so its players stay members
+      let extra = members.length - 200
+      const kept = extra > 0 ? members.filter(id => this.g.player(id) || extra-- <= 0) : members
+      this.setMeta({schema: SCHEMA, created: meta?.created ?? now, active: now, members: kept.slice(-200)})
+    }
     // One connection per id: an older one (another tab, or a dropped connection not yet closed) goes
     const old = this.online().get(uid)
+    // A hello held up on the way from a connection older than the one this id has now (one the
+    // phone dropped for a new one): the newer one stays, so the phone isn't cut off by itself
+    if (old && old !== conn && (old.meta?.at ?? 0) > (conn.meta?.at ?? 0)) { conn.close(4000, 'replaced'); return }
     conn.meta = {...conn.meta, uid}
     if (old && old !== conn) { old.meta = {...old.meta, uid: undefined}; try { old.close(4000, 'replaced') } catch {} }
-    const online = [...this.online().keys()].filter(id => id !== uid)
-    const states = {}, ustates = {}
-    for (const k of this.keys('s:')) states[k.slice(2)] = this.get(k)
-    for (const id of online) for (const k of this.keys(`u:${id}:`)) (ustates[k.slice(k.lastIndexOf(':') + 1)] ??= {})[id] = this.get(k)
-    this.send(conn, {type: 'welcome', self: uid, now: this.now(), states, ustates, online})
-    if (!old) this.others(uid, {type: 'join', userId: uid})
+    this.send(conn, this.welcomeFor(uid))
+    // The others hear of the player, and of anyone joining changed (a table's seats back, or a
+    // long-removed player forgotten to make room)
+    const players = {[uid]: this.g.view(uid)}
+    for (const id of out.players) players[id] = this.g.view(id)
+    for (const id of out.removed) players[id] = null
+    this.toAll({type: 'upd', seq: this.g.game.seq, players}, conn)
+    if (!old) this.toAll({type: 'join', userId: uid}, conn)
+    // Saved only if joining changed anything (a new player, name or art, back after being
+    // removed), with the next batch; a new or rebuilt room soon
+    if (this.dirty.all || out.players.size || out.removed.length || JSON.stringify(player) !== before) this.changed({now: !!this.dirty.all})
   }
 
-  // A connection closed. Their own states go with them (see the top of this file).
+  // A phone that left while offline, saying goodbye: the player leaves as with leave (a table's
+  // seats too). The answer is bye whatever happened, so it can't tell anyone whether a code is a
+  // game. Never makes a room or welcomes anyone, and isn't a guess; strangers are still held to
+  // their network's block, the same for a code that's a game and one that isn't.
+  async bye(conn, uid, m) {
+    const done = () => { this.send(conn, {type: 'bye'}); conn.close(1000, 'bye') }
+    const code = this.code ?? conn.meta?.code
+    if (code && code.length !== CODE_LEN) return done()
+    if (!this.meta()?.members?.includes(uid)) {
+      const block = await this.gate.blocked(conn)
+      if (block) { this.send(conn, {type: 'limited', retryMs: Math.max(0, Math.round(block.retryMs)), why: block.why ?? 'guesses'}); conn.close(4429, 'limited'); return }
+    }
+    if (this.isOld() || !this.load() || !this.g.player(uid)) return done()
+    this.touch()
+    this.publish(null, uid, this.g.apply(uid, {type: 'leave', ...(okId(m.leaveId) ? {id: m.leaveId} : {}), ...(Array.isArray(m.ops) ? {ops: m.ops} : {})}, this.now()))
+    // Still in the game on another connection (another tab): that one's out too
+    const other = this.online().get(uid)
+    if (other && other !== conn) this.later(() => { other.close(1000, 'left'); this.closed(other) })
+    done()
+  }
+
+  // ---------- Players without a phone connection (the local demo's simulated players) ----------
+  // They join and act exactly as a phone would, through the same game rules
+  botJoin(uid, profile) {
+    if (!this.load()) return
+    const out = Game.out()
+    if (!this.g.join(uid, 'phone', profile, out)) return
+    out.players.add(uid)
+    this.publish(null, uid, out)
+  }
+  botAct(uid, msg) {
+    if (!this.load() || !this.g.players[uid]) return
+    this.publish(null, uid, this.g.apply(uid, msg, this.now()))
+  }
+
+  // A connection closed. The player stays in the game; the others hear their phone has gone.
   closed(conn) {
     const uid = conn.meta?.uid
     if (!uid) return
     try { conn.meta = {...conn.meta, uid: undefined} } catch {}
     // They're still here on a newer connection
     if ([...this.conns()].some(c => c !== conn && c.meta?.uid === uid)) return
-    for (const k of this.keys(`u:${uid}:`)) this.delete(k)
-    this.others(uid, {type: 'left', userId: uid})
-  }
-
-  spend(conn) {
-    const now = this.now()
-    const b = this.budgets.get(conn) ?? {left: BUDGET, at: now}
-    b.left = Math.min(BUDGET, b.left + (now - b.at) * BUDGET / BUDGET_MS)
-    b.at = now
-    this.budgets.set(conn, b)
-    if (b.left < 1) return false
-    b.left -= 1
-    return true
+    this.toAll({type: 'left', userId: uid})
   }
 }

@@ -18,9 +18,9 @@
       const promise = new Promise((res, rej) => { resolve = res; reject = rej })
       return {promise, resolve, reject}
     }
-    // Phones too old for the rest (no WebRTC or <dialog>) get a clear message instead of a blank game
+    // Phones too old for the rest (no <dialog>) get a clear message instead of a blank game
     window.addEventListener('DOMContentLoaded', () => {
-      if (typeof RTCPeerConnection === 'undefined' || typeof HTMLDialogElement === 'undefined') {
+      if (typeof HTMLDialogElement === 'undefined') {
         document.body.innerHTML = '<main class="screen" style="padding:32px 20px;text-align:center"><h1 style="color:#f5b942">BioRhythm</h1><p>This browser is too old to join a game. Please update iOS (or your browser) and try again.</p></main>'
       }
     })
@@ -91,7 +91,6 @@
         <span class="dot" id="status-dot"></span>
         <span id="room-label">----</span><span id="peer-count" class="peer-count"></span>
       </button>
-      <span id="status-text" class="status-text"></span>
       <button id="hist-open" class="icon-btn text-btn" aria-label="Life history">Log</button>
       <button id="rng-open" class="icon-btn" aria-label="Dice and random picks"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
       <button id="reset-open" class="icon-btn" aria-label="Reset game">↺</button>
@@ -212,7 +211,7 @@
 
   <!-- Share sheet -->
   <dialog id="share-sheet" class="sheet">
-    <h2>Invite players</h2>
+    <h2>Connection</h2>
     <!-- The connection, in words: what the dot by the code means right now -->
     <div class="conn" id="conn" role="status">
       <span class="dot" id="conn-dot"></span>
@@ -330,8 +329,6 @@
     <button id="close-menu" class="primary">Close</button>
   </dialog>
 
-  <!-- This phone's clock is far off: other phones drop its changes (or it drops theirs) -->
-  <div id="clock-warn" class="clock-warn" role="alert" hidden><span id="clock-warn-text"></span><button id="clock-warn-x" class="clock-warn-x" aria-label="Dismiss">✕</button></div>
 
   <!-- Random first player: shown on every phone and the table at once -->
   <div id="first-pick" class="first-pick" hidden>

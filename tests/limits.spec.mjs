@@ -8,7 +8,7 @@ const demoPost = (page, path) => page.evaluate(p => fetch(p, {method: 'POST'}).t
 const limitNext = (page, code, why, ms = 60000) => demoPost(page, `/__demo/limit?ms=${ms}&why=${why}&room=${code}`)
 const forget = (page, code) => demoPost(page, `/__demo/forget?room=${code}`)
 const gain = async (page, n = 1) => { for (let i = 0; i < n; i++) await page.locator('#tap-plus').click() }
-const saved = (page, code) => page.evaluate(c => localStorage.getItem(`biorhythm:room:${c}`) !== null, code)
+const saved = (page, code) => page.evaluate(c => localStorage.getItem(`biorhythm:snap:${c}`) !== null, code)
 
 test('too many wrong codes from a network: the phone says so and stops trying', async ({browser}) => {
   const a = await phone(browser, 'Ann')

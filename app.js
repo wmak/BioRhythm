@@ -3,16 +3,17 @@
 import {$, DEMO, demo, store} from './app/env.js'
 import {cleanCode, lobbyByLink, useSeat} from './app/lobby.js'
 import {myName} from './app/prefs.js'
-import {game, room, roomCode, startGame, switchGame, rejoin} from './app/sync.js'
+import {room, roomCode, startGame, switchGame} from './app/sync.js'
+import {hasCopy} from './app/store.js'
 import {leaveTable, startTable, tableMode} from './app/table.js'
 import './app/input.js'
 import './app/peers.js'
-import './app/queues.js'
 import './app/art.js'
 import './app/player.js'
 import './app/dice.js'
 import './app/log.js'
 import './app/menu.js'
+import {sendGoodbyes} from './app/goodbyes.js'
 
 // ---------- Deep link: #CODE joins directly ----------
 export function openFromHash() {
@@ -23,19 +24,23 @@ export function openFromHash() {
   if (hashCode === roomCode) return
   if (store.get('biorhythm:tableRoom', null) === hashCode && !room) return startTable(hashCode, null)
   // A refresh mid-game goes straight back in, even if no name was typed
-  if (!myName && !store.get(`biorhythm:room:${hashCode}`, null)) { lobbyByLink(hashCode); $('name').focus(); return }
+  if (!myName && !hasCopy(hashCode)) { lobbyByLink(hashCode); $('name').focus(); return }
   // L6: a link to another game, opened mid-game, asks first, and keeps this game on the phone
   // (going back to its link picks up where it was)
   if (room && !confirm(`Leave game ${roomCode} and join ${hashCode}?`)) { history.replaceState(null, '', '#' + roomCode); return }
-  if (tableMode) { leaveTable().then(() => startTable(hashCode, null)); return }
+  // (a table too: it stops without leaving, so its seats and layout stay in that game)
+  if (tableMode) { leaveTable({leave: false, forget: false}).then(() => startTable(hashCode, null)); return }
   const go = () => startGame(hashCode, null)
   room ? switchGame().then(go) : go()
 }
 if (demo && DEMO !== 'table') document.body.classList.add('demo-phone') // phone width even in a wide window
 if (demo) {
   // Straight into the demo game: the table display, or a player seat
-  if (DEMO === 'table') startTable('DEMO', null)
-  else { useSeat(demo.demoSeat()); startGame('DEMO', null) } // ?seat=1 or 2, as the other windows show it
+  if (DEMO === 'table') startTable(demo.demoCode(), null)
+  else { useSeat(demo.demoSeat()); startGame(demo.demoCode(), null) } // ?seat=1 or 2, as the other windows show it
 } else openFromHash()
+// Goodbyes to games left while the server couldn't be told (after the game in the address is
+// opened: one for that game has just been dropped)
+sendGoodbyes()
 // Pasting a different #CODE into an open page switches games
 window.addEventListener('hashchange', openFromHash)

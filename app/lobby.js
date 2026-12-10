@@ -3,7 +3,7 @@ import {renderArtSlots} from './art.js'
 import {$, CODE_CHARS, CODE_LEN, COLORS, cleanText, key, showCode, store} from './env.js'
 import {bindSeg} from './input.js'
 import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyColor, setMyCommanders, setMyName, setNewGameLedger, setNewGameLife} from './prefs.js'
-import {game, me, publish, redraw, startGame} from './sync.js'
+import {me, publish, redraw, startGame} from './sync.js'
 
 // ---------- Lobby ----------
 $('name').value = myName

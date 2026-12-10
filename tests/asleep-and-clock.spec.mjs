@@ -57,18 +57,3 @@ test("a sleeping table's seats stay on a phone", async ({browser}) => {
   await tapHalf(tiles.first(), 'right', 1)
   await expect(myLife(p)).toHaveText('39')
 })
-
-for (const [offset, word] of [[30000, 'fast'], [-20000, 'slow']]) {
-  test(`a phone whose clock is ${Math.abs(offset / 1000)} s ${word} is told so`, async ({browser}) => {
-    const off = `{ const real = Date.now.bind(Date); Date.now = () => real() + ${offset} }`
-    const a = await phone(browser, 'Ann', {init: off}), b = await phone(browser, 'Ben')
-    const code = await host(a)
-    await join(b, code)
-    await expect(a.locator('#clock-warn')).toBeVisible()
-    await expect(a.locator('#clock-warn-text')).toHaveText(new RegExp(`clock is (${Math.abs(offset / 1000) - 1}|${Math.abs(offset / 1000)}|${Math.abs(offset / 1000) + 1}) s ${word}`))
-    await wait(b, 1000)
-    await expect(b.locator('#clock-warn')).toBeHidden() // a phone on the right time hears nothing
-    await a.locator('#clock-warn-x').click()
-    await expect(a.locator('#clock-warn')).toBeHidden()
-  })
-}

@@ -1,58 +1,33 @@
 // Dice, coin flips and random picks (including who goes first), shown on every phone at once.
-import {clamp} from '../rules.js'
-import {$, cleanColor, cleanText, listOfIds, ms, store} from './env.js'
-import {allHists, allPlayers, allTableSeats, isObj} from './peers.js'
-import {game, hist, logMine, me, nextStamp, publish, put, roomCode, saneStamp, selfUserId, setGame} from './sync.js'
-import {locals, logTable, seats, tableEvents, tableMode} from './table.js'
+// The server rolls and picks (server/game.js), so everyone sees the same result; each phone shows
+// a roll or pick it hasn't shown yet, if it's recent.
+import {$, cleanColor, ms, store} from './env.js'
+import {allPlayers, allTableSeats} from './peers.js'
+import * as St from './store.js'
+import {me, roomCode, selfUserId} from './sync.js'
+import {seats, tableMode} from './table.js'
 
-// ---------- Random first player ----------
-// One phone (or the table) picks; the pick goes into the shared game state so every phone
-// and the table show the same result at the same moment.
-export let firstSeen = 0 // kept (per room) so a refresh doesn't replay the pick
-// ---------- Dice and random picks ----------
-// The die button opens a sheet: roll a coin or die, pick a random opponent, or a random player.
-// Every result goes into the shared game state, so all phones and the table show the same one
-// at the same moment, and the roller's Log records it.
 export const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n
-export const myRollName = () => tableMode ? 'Table' : me?.name ?? 'Someone'
-export function anyLifeChanged() {
-  return Object.values(allHists()).some(list => list.some(e => !e.p && ['l', 'c', 'v'].includes(e.k)))
-}
 export function openRng() {
   $('menu-sheet').close()
   $('rng-who').hidden = true
   $('rng-sheet').showModal()
 }
-export function shareRoll(roll) {
-  if (!game) return
-  // Newer than the last roll or pick seen, even if that phone's clock runs ahead of mine:
-  // otherwise every phone (mine too) would take this one for an old roll and skip it
-  roll = {...roll, at: nextStamp(Math.max(rollSeen, firstSeen))}
-  setGame({roll})
-  logEvent(roll)
-  $('rng-sheet').close()
-  showRoll(roll)
-}
 export function rollDie(sides) {
-  const result = sides === 2 ? (rand(2) ? 'Heads' : 'Tails') : 1 + rand(sides)
-  shareRoll({kind: 'die', sides, result, by: myRollName(), at: Date.now()})
+  St.control({type: 'roll', sides})
+  $('rng-sheet').close()
 }
-// Everyone at the table, including me and the table's own seats
+// Everyone at the table, including me and the table's own seats (players without a phone)
 export function everyone() {
   const list = Object.entries(allPlayers()).map(([id, p]) => ({id, name: p.name, color: p.color}))
-  if (tableMode) for (const [id, l] of Object.entries(locals)) list.push({id, name: l.name, color: l.color})
   if (me && !tableMode) list.unshift({id: selfUserId, name: me.name, color: me.color})
-  // On a phone, the table's own seats (players without a phone) count too
-  if (!tableMode) list.push(...allTableSeats())
+  list.push(...allTableSeats().map(t => ({id: t.id, name: t.name, color: t.color})))
   return list
 }
 // mode 'any': anyone. mode 'opp': anyone except the asker (who's asking is chosen first)
 export function pickPlayer(mode, asker) {
-  const list = everyone().filter(p => mode !== 'opp' || p.id !== asker?.id)
-  if (!list.length) return
-  const pick = list[rand(list.length)]
-  const label = mode === 'any' && !anyLifeChanged() ? 'goes first' : 'picked'
-  shareRoll({kind: 'pick', mode, ...pick, label, asker: asker?.name, ids: list.map(p => p.id), names: list.map(p => p.name), by: myRollName(), at: Date.now()})
+  St.control({type: 'pick', mode, ...(asker ? {asker: asker.id} : {})})
+  $('rng-sheet').close()
 }
 // "Random opponent": first say who's asking (my own name is already chosen on my phone)
 export let rngAsker = null
@@ -75,34 +50,27 @@ export function openWho() {
   $('rng-who').hidden = false
 }
 $('rng-who-go').onclick = () => { if (rngAsker) pickPlayer('opp', rngAsker) }
-// The roller's Log gets a line for it
-export function logEvent(roll) {
-  const txt = roll.kind === 'die'
-    ? `${roll.by} ${roll.sides === 2 ? 'flipped a coin' : 'rolled d' + roll.sides}: ${roll.result}`
-    : roll.mode === 'opp' ? `Random opponent for ${roll.asker}: ${roll.name}` : `${roll.by} picked a random player: ${roll.name}`
-  const e = {t: roll.at, d: 0, af: me?.life ?? 0, by: roll.by, k: 'x', txt}
-  if (tableMode) { logTable(e); put(hist, tableEvents.map(x => ({...x}))) }
-  else if (me) { logMine(e); publish() }
-}
-export let rollSeen = 0
-// Per room, so a bad value in one room can never switch off rolls in another (M1)
-export const seenKey = what => `biorhythm:${what}Seen:${roomCode}`
-export function loadSeen() {
-  const ok = v => saneStamp(v) ? v : 0
-  rollSeen = ok(store.get(seenKey('roll'), 0))
-  firstSeen = ok(store.get(seenKey('first'), 0))
+
+// The newest roll or pick, once per phone (per game code, so a refresh doesn't replay it)
+const seenKey = () => `biorhythm:shown:${roomCode}`
+export function showNews() {
+  const n = St.S.game?.roll
+  if (!Number.isInteger(n) || !roomCode || n <= store.get(seenKey(), 0)) return
+  store.set(seenKey(), n)
+  const e = St.S.log.find(x => x.n === n && !x.p)
+  if (!e?.roll) return
+  const age = St.serverNow() - e.at
+  if (age > 20000) return // an old one, e.g. seen when joining later
+  const at = Date.now() - age // when it happened, by this phone's clock
+  const name = id => id === selfUserId && me ? me.name : St.S.players[id]?.name ?? ''
+  const by = St.S.players[e.by]?.kind === 'table' ? 'Table' : name(e.by) || e.bn
+  const r = e.roll
+  if (r.kind === 'pick') {
+    showFirst({id: r.id, ids: Array.isArray(r.ids) ? r.ids : [], label: r.label, mode: r.mode, asker: name(r.asker) || r.an,
+      name: name(r.id) || r.name, color: cleanColor(St.S.players[r.id]?.color), by, at})
+  } else showRoll({sides: r.sides, result: r.result, by})
 }
 export function showRoll(roll) {
-  if (!isObj(roll) || !saneStamp(roll.at) || roll.at <= rollSeen) return
-  rollSeen = roll.at
-  store.set(seenKey('roll'), rollSeen)
-  roll = {...roll, by: cleanText(roll.by), sides: clamp(roll.sides, 2, 100), result: cleanText(String(roll.result ?? ''), 20),
-    name: cleanText(roll.name), asker: cleanText(roll.asker), color: cleanColor(roll.color), ids: listOfIds(roll.ids)}
-  if (Date.now() - roll.at > 20000) return
-  if (roll.kind === 'pick') {
-    firstSeen = 0 // reuse the run-across-the-cards animation
-    return showFirst({...roll, at: roll.at})
-  }
   const box = $('roll-show'), v = $('roll-v')
   $('roll-what').textContent = roll.sides === 2 ? 'Coin' : `d${roll.sides}`
   $('roll-by').textContent = roll.by
@@ -155,12 +123,6 @@ export function applyFirstMarks() {
   }
 }
 export function showFirst(first) {
-  if (!isObj(first) || !saneStamp(first.at) || first.at <= firstSeen) return
-  firstSeen = first.at
-  store.set(seenKey('first'), firstSeen)
-  first = {...first, name: cleanText(first.name), by: cleanText(first.by), asker: cleanText(first.asker), label: cleanText(first.label),
-    color: cleanColor(first.color), id: cleanText(first.id, 64), ids: listOfIds(first.ids)} // L1: ids is always a list
-  if (Date.now() - first.at > 20000) return // an old pick, e.g. seen when joining later
   // The winner has no card on this screen (e.g. a seat kept on the table): call it out instead
   if (!firstEl(first.id)) {
     const box = $('roll-show')

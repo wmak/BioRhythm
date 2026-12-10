@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test'
 import {phone, host, join, table, myLife, card, tapHalf, wait} from './helpers.mjs'
-import {RoomCore} from '../server/room-core.js'
+import {RoomCore, CAPS, ROW_CHARS} from '../server/room-core.js'
+import {Game} from '../server/game.js'
 
 // The sync server: surviving a restart (every deploy drops every connection), and phones too old
 // for the server.
@@ -50,6 +51,12 @@ test('a phone too old for the server is asked to refresh, and refreshes by itsel
   old.on('load', () => { loads++ })
   await old.goto(`/?testroom&pv=0#${code}`) // pv=0: older than the server accepts
   await expect.poll(() => loads, {timeout: 8000}).toBeGreaterThan(1) // it reloaded itself
+  // Still too old after that (the new app isn't out yet): the next refresh waits (30 s, 3 s on
+  // the test page), and longer each time, rather than reloading over and over
+  const after = loads
+  await old.waitForTimeout(1500)
+  expect(loads).toBe(after)
+  await expect(old.locator('#update-banner')).toBeVisible()
   await expect(card(a, 'Old')).toHaveCount(0) // and never got into the game
   await old.close()
 })
@@ -120,6 +127,22 @@ test('removing a connected player takes them out at once, and they can join agai
   await expect(myLife(b)).toHaveText('18')
 })
 
+test('the server restarting before it saved (a deploy mid-game) loses nothing and counts nothing twice', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await tapHalf(card(a, 'Ben'), 'left', 3)
+  await expect(myLife(b)).toHaveText('17')
+  // The room forgets what it hadn't saved yet, and every connection drops
+  await a.evaluate(c => fetch('/__demo/restart?room=' + c, {method: 'POST'}), code)
+  await wait(a, 3000)
+  await expect(myLife(b)).toHaveText('17', {timeout: 8000})
+  await expect(card(a, 'Ben').locator('.l')).toHaveText('17')
+  await wait(a, 2000)
+  await expect(myLife(b)).toHaveText('17')
+})
+
 // ---------- The room's rules, played with raw connections (no app) ----------
 // One phone as the server sees it: connects, says hello, and records what comes back
 const base = () => test.info().project.use.baseURL
@@ -128,7 +151,7 @@ function raw(code, hello) {
   return new Promise(done => {
     const ws = new WebSocket(base().replace('http', 'ws') + '/room/' + code, {headers: {Origin: base()}})
     const c = {ws, msgs: [], closed: null, types: () => c.msgs.map(m => m.type)}
-    ws.onopen = () => { ws.send(JSON.stringify({pv: 1, ...hello, type: 'hello'})); setTimeout(() => done(c), 300) }
+    ws.onopen = () => { ws.send(JSON.stringify({pv: 2, ...hello, type: 'hello'})); setTimeout(() => done(c), 300) }
     ws.onmessage = e => { if (e.data !== 'pong') c.msgs.push(JSON.parse(e.data)) }
     ws.onclose = e => { c.closed = e.code; done(c) }
   })
@@ -158,18 +181,28 @@ test('room rules: create, join, taken, resume, and old codes', async () => {
   expect((await raw(code, {secret: 'short'})).closed).toBe(4400)
 })
 
-test('room rules: a deleted game comes back for its players with resume, not with a plain join', async () => {
+test('room rules: a deleted game comes back from a phone\'s copy with resume, not with a plain join', async () => {
   const code = newCode(), s1 = sec(1)
-  const a = await raw(code, {secret: s1, create: true})
-  a.ws.send(JSON.stringify({type: 'state', name: 'game', v: {start: 40}, seq: 1}))
-  await new Promise(r => setTimeout(r, 100))
+  const a = await raw(code, {secret: s1, create: true, start: 30})
+  const me = a.msgs[0].self
   await hook('/__demo/forget?room=' + code)
   await new Promise(r => setTimeout(r, 100))
   expect(a.closed).not.toBeNull()
   expect((await raw(code, {secret: s1})).types()).toEqual(['nogame'])
-  const back = await raw(code, {secret: s1, resume: true})
+  const back = await raw(code, {secret: s1, resume: true, seed: {game: {start: 30, seq: 5}, players: {[me]: {kind: 'phone', name: 'Ann', life: 23}}}})
   expect(back.types()[0]).toBe('welcome')
-  expect(back.msgs[0].states).toEqual({}) // a fresh room: the phones bring the game back
+  expect(back.msgs[0].game.start).toBe(30)
+  expect(back.msgs[0].players[me]).toMatchObject({name: 'Ann', life: 23})
+})
+
+test('a page from before the game server is told to refresh; a game that server saved starts fresh', async () => {
+  expect((await raw(newCode(), {pv: 1, secret: sec(1), create: true})).types()).toEqual(['outdated'])
+  // A room as the old server saved it (a relay of each phone's own states)
+  const {data, phoneConn} = bench({meta: {schema: 1, members: ['ann']}, 's:game': {v: {start: 30}}, 'u:ann:player': {life: 3}})
+  const a = await phoneConn('ann')
+  expect(a.sent[0].type).toBe('welcome')
+  expect(a.sent[0].players.ann.life).toBe(40)
+  expect(data.has('s:game') || data.has('u:ann:player')).toBe(false)
 })
 
 test('room rules: a limited network is told how long to wait, but players already in the game get in', async () => {
@@ -192,51 +225,425 @@ test('room rules: a limited network is told how long to wait, but players alread
 })
 
 // ---------- The room's costs, tested on the room code itself ----------
-// A room with a store that counts writes, and phones that record what they're sent
-function bench() {
-  const data = new Map(), conns = []
+const SAVE_MS = 300 // the real room waits 5 s
+// A room with a store that counts writes, and phones that record what they're sent. clock: a
+// {t} the room reads the time from (else the real time). fail(): every write throws while true.
+function bench(saved = {}, {clock, gate, fail = () => false, saveMs = SAVE_MS} = {}) {
+  const data = new Map(Object.entries(saved)), conns = []
   let writes = 0
-  const store = {get: k => data.get(k), put: (k, v) => { writes++; data.set(k, v) }, delete: k => { writes++; data.delete(k) }, keys: p => [...data.keys()].filter(k => k.startsWith(p))}
-  const core = new RoomCore({store, conns: () => conns, trustUid: true})
-  const phoneConn = async uid => {
+  const write = () => { if (fail()) throw new Error('out of rows'); writes++ }
+  const store = {get: k => data.get(k), put: (k, v) => { write(); data.set(k, structuredClone(v)) }, delete: k => { write(); data.delete(k) }, keys: p => [...data.keys()].filter(k => k.startsWith(p))}
+  const core = new RoomCore({store, conns: () => conns, trustUid: true, saveMs, gate, ...(clock ? {now: () => clock.t} : {})})
+  const phoneConn = async (uid, hello = {}) => {
     const c = {sent: [], closed: null, meta: {}, send: t => c.sent.push(JSON.parse(t)), close: code => { c.closed = code }}
     conns.push(c)
-    await core.message(c, JSON.stringify({type: 'hello', pv: 1, uid, resume: true}))
+    await core.message(c, JSON.stringify({type: 'hello', pv: 2, uid, resume: true, ...hello}))
     return c
   }
   return {core, data, phoneConn, writes: () => writes}
 }
 
-test('room costs: states are saved in batches, each once, and shared ones within a second', async () => {
+test('room costs: changes are saved in batches of two rows, phones are told, and a reset is saved at once', async () => {
   const {core, data, phoneConn, writes} = bench()
   const a = await phoneConn('ann'), b = await phoneConn('ben')
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
   const before = writes()
-  for (let i = 0; i < 30; i++) await core.message(a, JSON.stringify({type: 'ustate', name: 'player', v: {life: 40 - i}}))
+  for (let i = 0; i < 30; i++) await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o' + i, to: 'ann', kind: 'life', d: -1, base: 1}]}))
   expect(writes()).toBe(before) // nothing saved yet
-  expect(b.sent.filter(m => m.type === 'ustate')).toHaveLength(30) // but every change went out at once
+  expect(b.sent.filter(m => m.type === 'upd' && m.players?.ann)).toHaveLength(30) // but every change went out at once
   // A newcomer gets the latest, from memory
   const c = await phoneConn('cat')
-  expect(c.sent.find(m => m.type === 'welcome').ustates.player.ann).toEqual({life: 11})
-  // A shared write is saved within a second, together with what was waiting
-  await core.message(a, JSON.stringify({type: 'state', name: 'game', v: {start: 40}, seq: 1}))
-  await new Promise(r => setTimeout(r, 1200))
-  expect(data.get('s:game').v).toEqual({start: 40})
-  expect(data.get('u:ann:player')).toEqual({life: 11})
-  expect(writes() - before).toBeLessThanOrEqual(4) // 30 changes, a handful of rows (meta for Cat's join, 2 states)
+  expect(c.sent.find(m => m.type === 'welcome').players.ann.life).toBe(10)
+  // Saved together: the game's state and the Log's newest chunk (and Cat in the members)
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  expect(data.get('state').players.ann.life).toBe(10)
+  expect(writes() - before).toBeLessThanOrEqual(3)
+  expect(a.sent.some(m => m.type === 'saved' && m.mark >= 30)).toBe(true)
+  // A phone waking up and reconnecting, with nothing new about it, writes nothing
+  const w0 = writes()
+  b.meta = {}
+  await core.message(b, JSON.stringify({type: 'hello', pv: 2, uid: 'ben', resume: true}))
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  expect(writes()).toBe(w0)
+  // A reset is saved before anyone hears of it: at once, or (a save was made under a second ago)
+  // held back, with everything after it, until it is
+  const w = writes(), heard = b.sent.length
+  await core.message(a, JSON.stringify({type: 'reset', id: 'r1', start: 30}))
+  if (writes() === w) expect(b.sent.length).toBe(heard)
+  await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'after', to: 'ben', kind: 'life', d: -1, base: 'r1'}]}))
+  await expect.poll(() => b.sent.length > heard, {timeout: 2000}).toBe(true)
+  expect(writes()).toBeGreaterThan(w)
+  expect(data.get('state').game.start).toBe(30)
+  expect(b.sent.slice(heard).map(m => m.type).filter(t => t !== 'saved').slice(0, 2)).toEqual(['reload', 'upd'])
+  expect(a.sent.find(m => m.type === 'reload').ack).toEqual([{id: 'r1', ok: true}])
   core.discard()
 })
 
-test('room costs: a phone can only send so fast, and only so many different states', async () => {
+test('room costs: a flood of rolls, resets or reconnects writes only what the room\'s limits allow', async () => {
+  const {core, phoneConn, writes} = bench()
+  const a = await phoneConn('ann')
+  await phoneConn('ben')
+  await new Promise(r => setTimeout(r, 1100))
+  // Rolls and resets are each stored before anyone hears of them, so a room takes only so many
+  // in a row (CAPS); the rest are refused busy, for the phone to send again later
+  const w0 = writes()
+  for (let i = 0; i < 40; i++) await core.message(a, JSON.stringify({type: 'roll', id: 'roll' + i, sides: 6}))
+  for (let i = 0; i < 40; i++) await core.message(a, JSON.stringify({type: 'reset', id: 'reset' + i}))
+  await new Promise(r => setTimeout(r, 1200))
+  const acks = a.sent.flatMap(m => m.ack ?? [])
+  expect(acks.filter(x => x.id.startsWith('roll') && x.ok)).toHaveLength(CAPS.dice.burst)
+  expect(acks.filter(x => x.id.startsWith('reset') && x.ok)).toHaveLength(CAPS.rewind.burst)
+  expect(acks.filter(x => x.why === 'busy')).toHaveLength(80 - CAPS.dice.burst - CAPS.rewind.burst)
+  expect(a.sent.filter(m => m.type === 'reload')).toHaveLength(CAPS.rewind.burst)
+  // Each of those is one save (its state, its Log chunk, and for a reset the game before it)
+  expect(writes() - w0).toBeLessThanOrEqual(2 * CAPS.dice.burst + 3 * CAPS.rewind.burst)
+  // A player's message budget doesn't start afresh on a new connection
+  let c = await phoneConn('cat')
+  for (let k = 0; k < 6 && !c.closed; k++) {
+    for (let i = 0; i < 40 && !c.closed; i++) await core.message(c, JSON.stringify({type: 'ops', ops: []}))
+    if (!c.closed) c = await phoneConn('cat')
+  }
+  expect(c.closed).toBe(4429)
+  core.discard()
+})
+
+test('room costs: a phone can only send so fast', async () => {
+  const {core, phoneConn} = bench()
+  // Holding a button sends about 34 messages in 10 s: fine. Hundreds at once: cut off.
+  const b = await phoneConn('bob')
+  for (let i = 0; i < 100 && !b.closed; i++) await core.message(b, JSON.stringify({type: 'ops', ops: []}))
+  expect(b.closed).toBeNull()
+  for (let i = 0; i < 100 && !b.closed; i++) await core.message(b, JSON.stringify({type: 'ops', ops: []}))
+  expect(b.closed).toBe(4429)
+  core.discard()
+})
+
+test("room rules: a game back from a phone's copy is replaced only by a newer copy, before anything happens, and everyone reloads", async () => {
+  const {core, phoneConn} = bench()
+  const copy = (run, seq, players) => ({seed: {game: {run, seq, start: 40}, players}})
+  const a = await phoneConn('ann', copy('old', 50, {ann: {life: 10}}))
+  const run = a.sent[0].game.run
+  // A newer copy of the same game wins, and Ann (already connected) is sent all of it again
+  const b = await phoneConn('ben', copy('old', 57, {ann: {life: 8}, ben: {life: 20}}))
+  await expect.poll(() => a.sent.some(m => m.type === 'reload'), {timeout: 2000}).toBe(true)
+  expect(a.sent.find(m => m.type === 'reload').players.ann.life).toBe(8)
+  const run2 = b.sent.find(m => m.type === 'welcome').game.run
+  expect(run2).not.toBe(run)
+  // Ann reconnecting with the copy she brought (older): nothing changes
+  a.meta = {}
+  await core.message(a, JSON.stringify({type: 'hello', pv: 2, uid: 'ann', resume: true, ...copy('old', 50, {ann: {life: 10}})}))
+  expect(a.sent.at(-1)).toMatchObject({type: 'welcome', game: {run: run2}})
+  // A phone that joined since carries this room's run: never a rebuild, whatever its seq
+  const c = await phoneConn('cat', copy(run2, 999, {}))
+  expect(c.sent.find(m => m.type === 'welcome').game.run).toBe(run2)
+  // Once anything has happened (a roll), no copy replaces it
+  await core.message(a, JSON.stringify({type: 'roll', id: 'x1', sides: 6}))
+  const d = await phoneConn('dan', copy('other', 999, {}))
+  // (the roll is stored before anyone hears of it, so Dan's welcome may wait for that save)
+  await expect.poll(() => d.sent.find(m => m.type === 'welcome')?.game.run, {timeout: 2000}).toBe(run2)
+  core.discard()
+})
+
+test('room rules: a game that is full refuses a newcomer without adding them to its members', async () => {
+  const {core, data, phoneConn} = bench()
+  for (let k = 0; k < 24; k++) await phoneConn('p' + k)
+  const late = await phoneConn('late')
+  expect(late.sent.map(m => m.type)).toEqual(['full'])
+  expect(data.get('meta').members).not.toContain('late')
+  core.discard()
+})
+
+test('room costs: phones new to a game are let in only so fast, and its players stay members', async () => {
+  const clock = {t: 1e12}
+  const {core, data, phoneConn} = bench({}, {clock})
+  await phoneConn('ann', {create: true})
+  await phoneConn('ben')
+  // Fresh secrets joining and leaving over and over: a burst, then turned away for a while
+  const types = []
+  for (let i = 0; i < 40; i++) {
+    clock.t += 10
+    const j = await phoneConn('junk' + i)
+    types.push(j.sent[0].type)
+    if (j.sent[0].type === 'welcome') await core.message(j, JSON.stringify({type: 'leave', id: 'x'}))
+  }
+  expect(types.filter(t => t === 'welcome')).toHaveLength(CAPS.join.burst - 1) // (Ben was one)
+  const turned = types.findIndex(t => t === 'limited')
+  expect(types.slice(turned).every(t => t === 'limited')).toBe(true)
+  // Players already in the game always get back in
+  expect((await phoneConn('ann')).sent[0].type).toBe('welcome')
+  clock.t += CAPS.join.everyMs
+  expect((await phoneConn('late')).sent[0].type).toBe('welcome')
+  // A long list of members drops those no longer in the game first
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  data.set('meta', {...data.get('meta'), members: ['ann', 'ben', ...Array.from({length: 199}, (_, i) => 'gone' + i)]})
+  core.caps = {}
+  await phoneConn('cat')
+  const members = data.get('meta').members
+  expect(members).toHaveLength(200)
+  expect(members).toEqual(expect.arrayContaining(['ann', 'ben', 'cat']))
+  core.discard()
+})
+
+test('room costs: the limits on rolls and resets carry on after the room restarts (hibernation)', async () => {
+  const clock = {t: 1e12}
+  const {core, data, phoneConn} = bench({}, {clock})
+  const a = await phoneConn('ann', {create: true})
+  for (let i = 0; i < CAPS.dice.burst; i++) { clock.t += 10; await core.message(a, JSON.stringify({type: 'roll', id: 'd' + i, sides: 6})) }
+  core.discard(true)
+  // The room is built again from what it stored, as a Durable Object waking up is
+  const {core: woke, phoneConn: again} = bench(Object.fromEntries(data), {clock})
+  clock.t += 1000
+  const b = await again('ann')
+  await woke.message(b, JSON.stringify({type: 'roll', id: 'late', sides: 6}))
+  expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toEqual({id: 'late', ok: false, why: 'busy'})
+  woke.discard()
+})
+
+test('room storage: a roll while a failed save waits to be tried again does not stall the room', async () => {
+  let failing = false
+  const {core, phoneConn} = bench({}, {fail: () => failing})
+  const a = await phoneConn('ann'), b = await phoneConn('ben')
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  failing = true
+  await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o1', to: 'ben', kind: 'life', d: -1, base: 1}]}))
+  await new Promise(r => setTimeout(r, SAVE_MS + 100)) // that save fails: tried again in 2 s
+  expect(core.retryAt).toBeGreaterThan(Date.now())
+  const heard = b.sent.length
+  await core.message(a, JSON.stringify({type: 'roll', id: 'd1', sides: 20}))
+  // Answered, and the others hear of it, at once (not when the retry comes)
+  expect(a.sent.flatMap(m => m.ack ?? []).some(x => x.id === 'd1' && x.ok)).toBe(true)
+  expect(b.sent.length).toBeGreaterThan(heard)
+  await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o2', to: 'ben', kind: 'life', d: -1, base: 1}]}))
+  expect(b.sent.at(-1)).toMatchObject({type: 'upd', players: {ben: {life: 38}}})
+  core.discard()
+})
+
+// ---------- Storage failing, rows' size and count ----------
+const tick = () => new Promise(r => setTimeout(r, 50))
+
+test('room storage: a write that fails (the day\'s rows used up) never stops the room, and is tried again later', async () => {
+  let failing = false
+  const {core, data, phoneConn} = bench({}, {fail: () => failing})
+  const a = await phoneConn('ann'), b = await phoneConn('ben')
+  await new Promise(r => setTimeout(r, 1300))
+  failing = true
+  // A reset whose save failed is still announced (holding it back would stall the whole room),
+  // and everything after it goes out too
+  await core.message(a, JSON.stringify({type: 'reset', id: 'r1', start: 30}))
+  await tick()
+  expect(a.sent.find(m => m.type === 'reload')?.ack).toEqual([{id: 'r1', ok: true}])
+  await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o1', to: 'ben', kind: 'life', d: -1, base: 'r1'}]}))
+  expect(b.sent.at(-1)).toMatchObject({type: 'upd', players: {ben: {life: 29}}})
+  // A new phone gets in although its membership can't be written yet
+  const c = await phoneConn('cat')
+  expect(c.sent[0].type).toBe('welcome')
+  const marks = a.sent.filter(m => m.type === 'saved').length
+  // Tried again after a pause (2 s, then longer), not in a loop; then everything is stored
+  let tries = 0
+  const save = core.save.bind(core)
+  core.save = () => { tries++; save() }
+  await new Promise(r => setTimeout(r, 1000))
+  expect(tries).toBe(0)
+  failing = false
+  await expect.poll(() => data.get('state')?.game.start, {timeout: 6000}).toBe(30)
+  expect(data.get('state').players.ben.life).toBe(29)
+  expect(data.get('meta').members).toContain('cat')
+  expect(a.sent.filter(m => m.type === 'saved').length).toBeGreaterThan(marks)
+  core.discard()
+})
+
+test('room storage: a reset refused as busy is carried out when sent again later, not answered as done', async () => {
+  const clock = {t: 1e12}
+  const {core, phoneConn} = bench({}, {clock})
+  const a = await phoneConn('ann')
+  const ack = id => a.sent.flatMap(m => m.ack ?? []).filter(x => x.id === id).at(-1)
+  for (let i = 0; i < CAPS.rewind.burst; i++) { clock.t += 2000; await core.message(a, JSON.stringify({type: 'reset', id: 'r' + i})) }
+  clock.t += 2000
+  await core.message(a, JSON.stringify({type: 'reset', id: 'late', start: 25}))
+  expect(ack('late')).toEqual({id: 'late', ok: false, why: 'busy'})
+  expect(core.g.game.start).not.toBe(25)
+  // (and a resend of one carried out is still answered as done, not busy)
+  await core.message(a, JSON.stringify({type: 'reset', id: 'r0'}))
+  expect(ack('r0')).toMatchObject({ok: true, dup: true})
+  clock.t += CAPS.rewind.everyMs
+  await core.message(a, JSON.stringify({type: 'reset', id: 'late', start: 25}))
+  expect(ack('late')).toEqual({id: 'late', ok: true})
+  expect(core.g.game.start).toBe(25)
+  core.discard()
+})
+
+test('room storage: no row is ever near the 2 MB limit, a long Log and the game before a reset included', async () => {
+  const {core, data, phoneConn} = bench()
+  await phoneConn('ann')
+  // The worst case: 48 players kept (24 shown), each with 16 commanders' damage, and a Log of
+  // reverts, each holding everyone's counters
+  const ids = Array.from({length: 48}, (_, i) => 'x'.repeat(20) + String(i).padStart(2, '0'))
+  for (const id of ids) core.g.players[id] = {kind: 'phone', name: 'N'.repeat(40), color: '#000000', commanders: 2, cmdNames: [null, null], art: [null, null],
+    life: 40, cmd: Object.fromEntries(ids.slice(0, 16).map(k => [k, [999, 999]])), poison: 0, tax: [0, 0], brk: null, brkCalled: null, hidden: false, joined: 1}
+  for (let i = 0; i < 250; i++) core.g.apply('ann', {type: 'revert', id: 'v' + i, to: 1}, Date.now())
+  core.lastSave = -Infinity
+  core.dirty.all = true
+  core.changed({store: true})
+  core.g.apply('ann', {type: 'reset', id: 'rs'}, Date.now())
+  core.lastSave = -Infinity
+  core.changed({reset: true, log: core.g.log, store: true})
+  const sizes = [...data].map(([k, v]) => [k, JSON.stringify(v).length])
+  expect(sizes.filter(([k]) => k.startsWith('prev:')).length).toBeGreaterThan(1) // the game before the reset, in parts
+  for (const [, n] of sizes) expect(n).toBeLessThan(ROW_CHARS + 40000)
+  // And it all reads back as it was
+  const {core: back} = bench(Object.fromEntries(data))
+  back.load()
+  expect(JSON.stringify(back.g.s.prev.log)).toBe(JSON.stringify(core.g.s.prev.log))
+  expect(JSON.stringify(back.g.log)).toBe(JSON.stringify(core.g.log))
+  core.discard()
+})
+
+test('room costs: a phone tapping reset, revert and roll non-stop, besides a change every second, stays under 60 rows a minute', async () => {
+  const clock = {t: 1e12}
+  const {core, phoneConn, writes} = bench({}, {clock, saveMs: 5000}) // (the real room's batches)
+  const a = await phoneConn('ann', {create: true})
+  await phoneConn('ben')
+  let k = 0
+  const step = async (s, types) => {
+    clock.t += 1000
+    for (const type of types) await core.message(a, JSON.stringify({type, id: type + s, sides: 6, to: core.g.game.seq - 1}))
+    await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o' + s, to: 'ben', kind: 'life', d: k++ % 2 ? 1 : -1, base: core.g.game.rewind}]}))
+    core.uidBudgets.clear() // (not a test of the message budget)
+    if (core.saveTimer && core.saveDue <= clock.t) core.save()
+  }
+  for (let s = 0; s < 250; s++) await step(s, [])
+  const w0 = writes()
+  for (let s = 0; s < 600; s++) await step('f' + s, ['reset', 'revert', 'roll', 'pick', 'restore'])
+  expect((writes() - w0) / 10).toBeLessThan(60)
+  core.discard()
+})
+
+test('room rules: a game brought back for a phone that is then too many is not kept', async () => {
+  const {core, phoneConn} = bench()
+  const players = Object.fromEntries(Array.from({length: 24}, (_, k) => ['p' + k, {kind: 'phone', life: 40}]))
+  const z = await phoneConn('zed', {seed: {game: {id: 5, run: 'r0', start: 40, seq: 9}, players, log: []}})
+  expect(z.sent.map(m => m.type)).toEqual(['full'])
+  expect(core.g).toBeNull()
+  // So the code is free for the next phone that starts a game with it
+  const y = await phoneConn('yan', {create: true, resume: false})
+  expect(y.sent[0].type).toBe('welcome')
+  core.discard()
+})
+
+test('room rules: a roll is stored before anyone hears its result', async () => {
+  const {core, data, phoneConn} = bench()
+  const a = await phoneConn('ann'), b = await phoneConn('ben')
+  await new Promise(r => setTimeout(r, 1300))
+  const heard = b.sent.length
+  await core.message(a, JSON.stringify({type: 'roll', id: 'q', sides: 20}))
+  await expect.poll(() => b.sent.length > heard, {timeout: 2000}).toBe(true)
+  const seen = b.sent.slice(heard).find(m => m.log).log.find(e => e.k === 'x')
+  const stored = [...data].filter(([k]) => k.startsWith('log:')).flatMap(([, v]) => v).find(e => e.n === seen.n)
+  expect(stored.roll.result).toBe(seen.roll.result)
+  core.discard()
+})
+
+test('room rules: a phone that left while offline says goodbye on a connection of its own', async () => {
+  const conn = () => { const c = {sent: [], closed: null, meta: {}, send: t => c.sent.push(JSON.parse(t)), close: code => { c.closed = code }}; return c }
   const {core, phoneConn} = bench()
   const a = await phoneConn('ann')
-  for (let i = 0; i < 20; i++) await core.message(a, JSON.stringify({type: 'ustate', name: 'n' + 'abcdefghijklmnopqrstu'[i], v: i}))
-  const welcome = (await phoneConn('ben')).sent.find(m => m.type === 'welcome')
-  expect(Object.keys(welcome.ustates)).toHaveLength(12) // the rest were ignored
-  // Holding a button sends about 85 messages in 10 s: fine. Hundreds at once: cut off.
-  const b = await phoneConn('bob')
-  for (let i = 0; i < 100 && !b.closed; i++) await core.message(b, JSON.stringify({type: 'action', name: 'x', data: i}))
-  expect(b.closed).toBeNull()
-  for (let i = 0; i < 100 && !b.closed; i++) await core.message(b, JSON.stringify({type: 'action', name: 'x', data: i}))
-  expect(b.closed).toBe(4429)
+  const t = await phoneConn('tab', {as: 'table'})
+  await core.message(t, JSON.stringify({type: 'seat', id: 's1', act: 'add', name: 'Pat'}))
+  const seat = Object.keys(core.g.players).find(id => core.g.players[id].kind === 'seat')
+  // The table, still connected in another tab: it leaves with its seats, and that tab is closed
+  const bye = conn()
+  await core.message(bye, JSON.stringify({type: 'hello', pv: 2, uid: 'tab', bye: true, leaveId: 'L1'}))
+  expect(bye.sent).toEqual([{type: 'bye'}])
+  expect(bye.closed).toBe(1000)
+  expect(core.g.players.tab).toBeUndefined()
+  expect(core.g.players[seat]).toBeUndefined()
+  expect(t.closed).toBe(1000)
+  expect(a.sent.some(m => m.type === 'upd' && m.players?.tab === null && m.players?.[seat] === null)).toBe(true)
+  // Someone who isn't a player: the same answer
+  const other = conn()
+  await core.message(other, JSON.stringify({type: 'hello', pv: 2, uid: 'nobody', bye: true}))
+  expect(other.sent).toEqual([{type: 'bye'}])
+  core.discard()
+  // A code that isn't a game: the same answer, no room made, and not counted as a guess
+  let guesses = 0, creates = 0
+  const empty = bench({}, {gate: {strike: () => { guesses++ }, create: async () => { creates++; return null }}})
+  const c = conn()
+  empty.core.conns = () => [c]
+  await empty.core.message(c, JSON.stringify({type: 'hello', pv: 2, uid: 'x', bye: true, create: true}))
+  expect(c.sent).toEqual([{type: 'bye'}])
+  expect([empty.core.g, empty.core.exists(), guesses, creates]).toEqual([null, false, 0, 0])
+  // A blocked network is still blocked, whether or not the code is a game
+  const blocked = bench({}, {gate: {blocked: async () => ({retryMs: 5000})}})
+  const d = conn()
+  await blocked.core.message(d, JSON.stringify({type: 'hello', pv: 2, uid: 'x', bye: true}))
+  expect(d.sent).toEqual([{type: 'limited', retryMs: 5000, why: 'guesses'}])
+})
+
+test("room rules: a resume that finds no game counts as a guess, so setting resume can't skip the limit on guesses", async () => {
+  let guesses = 0
+  const gate = {strike: () => { guesses++ }}
+  // An expired game brought back from the phone's copy: made, and counted
+  const a = bench({}, {gate})
+  const c = await a.phoneConn('ann', {seed: {game: {start: 30, seq: 5}, players: {}}})
+  expect(c.sent[0].type).toBe('welcome')
+  expect(guesses).toBe(1)
+  // A resume to a game that's there: a join, not a guess
+  await a.phoneConn('ben')
+  expect(guesses).toBe(1)
+  // A plain join to a code that isn't a game: a guess, as always
+  const b = bench({}, {gate})
+  const d = await b.phoneConn('cat', {resume: false})
+  expect(d.sent).toEqual([{type: 'nogame'}])
+  expect(guesses).toBe(2)
+})
+
+test("room rules: creating at a code that isn't a game counts as a guess, so past the limit on new games misses still count", async () => {
+  let guesses = 0
+  const gate = {strike: () => { guesses++ }, create: async () => ({retryMs: 60000})}
+  const b = bench({}, {gate})
+  const d = await b.phoneConn('cat', {create: true})
+  expect(d.sent).toEqual([{type: 'limited', retryMs: 60000, why: 'creates'}])
+  expect([b.core.exists(), guesses]).toEqual([false, 1])
+  const e = await b.phoneConn('dan', {create: true, resume: false})
+  expect(e.sent).toEqual([{type: 'limited', retryMs: 60000, why: 'creates'}])
+  expect(guesses).toBe(2)
+})
+
+test('room rules: a wrong guess is checked and counted in one call, so a burst of guesses is held to the limit', async () => {
+  // A network let through by blocked() but over the limit by the time its guess is counted:
+  // the guess is refused, not answered
+  let asked = 0
+  const gate = {blocked: async () => { asked++; return null }, strike: async () => ({retryMs: 60000, why: 'guesses'})}
+  const a = bench({}, {gate})
+  const c = await a.phoneConn('cat', {resume: false})
+  expect(c.sent).toEqual([{type: 'limited', retryMs: 60000, why: 'guesses'}])
+  expect(asked).toBe(0)
+  // Starting a game whose code is in use: the same
+  const b = bench({}, {gate: {strike: async () => null}})
+  await b.phoneConn('ann', {create: true, resume: false})
+  b.core.gate.strike = async () => ({retryMs: 5000, why: 'guesses'})
+  const d = await b.phoneConn('ben', {create: true, resume: false})
+  expect(d.sent).toEqual([{type: 'limited', retryMs: 5000, why: 'guesses'}])
+  b.core.discard()
+})
+
+test("room rules: a hello held up from a phone's older connection doesn't cut off its newer one", async () => {
+  const {core, phoneConn} = bench()
+  await phoneConn('ann')
+  // Ben's phone opened a connection (at 1), dropped it for a new one (at 2), which got in first
+  const newer = await phoneConn('ben', {}), older = {sent: [], closed: null, meta: {at: 1}, send: t => older.sent.push(JSON.parse(t)), close: code => { older.closed = code }}
+  newer.meta = {...newer.meta, at: 2}
+  core.conns().push(older)
+  await core.message(older, JSON.stringify({type: 'hello', pv: 2, uid: 'ben', resume: true}))
+  expect(older.closed).toBe(4000)
+  expect(older.sent).toEqual([])
+  expect(newer.closed).toBe(null)
+  expect(core.online().get('ben')).toBe(newer)
+  // Another tab connecting later still takes over (the older one goes)
+  const tab = {sent: [], closed: null, meta: {at: 3}, send: t => tab.sent.push(JSON.parse(t)), close: code => { tab.closed = code }}
+  core.conns().push(tab)
+  await core.message(tab, JSON.stringify({type: 'hello', pv: 2, uid: 'ben', resume: true}))
+  expect(newer.closed).toBe(4000)
+  expect(core.online().get('ben')).toBe(tab)
   core.discard()
 })

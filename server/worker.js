@@ -8,13 +8,17 @@
 // 24 hours after its last activity.
 //
 // Strangers: only creating makes a room and codes are 6 characters. A network (an IPv4
-// address, or an IPv6 /64) that asks for 30 games that don't exist in a minute waits a minute,
+// address, or an IPv6 /48) that asks for 30 games that don't exist in a minute waits a minute,
 // and it may start 20 games an hour. Only phones that aren't already in the game are limited.
 import {DurableObject} from 'cloudflare:workers'
 import {RoomCore, ROOM_TTL_MS} from './room-core.js'
 
 const CODE_RE = /^\/room\/([A-Z0-9]{4,8})$/
-const SWEEP_MS = 60 * 1000 // while phones are connected: close connections that stopped pinging
+// While phones are connected: close connections that stopped pinging. Setting an alarm is billed
+// as a row written, so the alarm only comes every 3 minutes; any message in the room also looks
+// (see reap), so in a game being played a dead phone is noticed within REAP_MS of DEAD_MS.
+const SWEEP_MS = 3 * 60 * 1000
+const REAP_MS = 30 * 1000
 const DEAD_MS = 75 * 1000 // phones ping every 20 s
 const HELLO_MS = 10 * 1000 // a connection that hasn't said hello by then is closed
 
@@ -34,17 +38,18 @@ export default {
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(new Request(req, {headers}))
   },
 }
-// The network a phone is on, for limits: its IPv4 address, or the /64 of an IPv6 address (one
-// home or phone gets a whole /64, so a single address would be easy to change)
+// The network a phone is on, for limits: its IPv4 address, or the /48 of an IPv6 address. A
+// single address or /64 would be easy to change: a home is often routed a /56 and a free tunnel
+// or a server a whole /48, and each /64 in it would get limits of its own.
 export function netOf(ip) {
   // An IPv4 address, also when written in IPv6 form (::ffff:203.0.113.7): its own network.
-  // Read as IPv6 every one of those would share 0:0:0:0::/64, and so one limit.
+  // Read as IPv6 every one of those would share 0:0:0::/48, and so one limit.
   if (ip.includes('.')) return ip.slice(ip.lastIndexOf(':') + 1)
   if (!ip.includes(':')) return ip
   const [head, tail = ''] = ip.split('::')
   const h = head ? head.split(':') : [], t = tail ? tail.split(':') : []
   const groups = ip.includes('::') ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h
-  return groups.slice(0, 4).map(g => (parseInt(g, 16) || 0).toString(16)).join(':') + '::/64'
+  return groups.slice(0, 3).map(g => (parseInt(g, 16) || 0).toString(16)).join(':') + '::/48'
 }
 const limiterFor = (env, net) => env.LIMITER.get(env.LIMITER.idFromName(net || 'unknown'))
 
@@ -54,10 +59,12 @@ export class Room extends DurableObject {
     const sql = ctx.storage.sql
     this.ensure()
     const store = {
-      get: k => { const r = sql.exec('SELECT v FROM kv WHERE k = ?', k).toArray()[0]; return r ? JSON.parse(r.v) : undefined },
-      put: (k, v) => { sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', k, JSON.stringify(v)) },
-      delete: k => { sql.exec('DELETE FROM kv WHERE k = ?', k) },
-      keys: p => sql.exec('SELECT k FROM kv WHERE k >= ? AND k < ?', p, p + '\uffff').toArray().map(r => r.k),
+      get: k => { const r = sql.exec('SELECT v FROM kv2 WHERE k = ?', k).toArray()[0]; return r ? JSON.parse(r.v) : undefined },
+      put: (k, v, text) => { sql.exec('INSERT OR REPLACE INTO kv2 (k, v) VALUES (?, ?)', k, text ?? JSON.stringify(v)) },
+      delete: k => { sql.exec('DELETE FROM kv2 WHERE k = ?', k) },
+      keys: p => sql.exec('SELECT k FROM kv2 WHERE k >= ? AND k < ?', p, p + '\uffff').toArray().map(r => r.k),
+      // A save's rows all together or not at all (a failed write leaves the last save as it was)
+      batch: fn => ctx.storage.transactionSync(fn),
     }
     this.conns = new WeakMap() // WebSocket -> connection object (the same one each time)
     const limiter = conn => limiterFor(env, conn.meta?.net)
@@ -66,7 +73,8 @@ export class Room extends DurableObject {
       conns: () => ctx.getWebSockets().map(ws => this.conn(ws)),
       gate: {
         blocked: async conn => { const ms = await limiter(conn).blocked(); return ms > 0 ? {retryMs: ms, why: 'guesses'} : null },
-        strike: conn => { limiter(conn).strike().catch(() => {}) },
+        // A wrong guess, counted and checked in one call (a burst of guesses mustn't all pass first)
+        strike: async conn => { const ms = await limiter(conn).strike(); return ms > 0 ? {retryMs: ms, why: 'guesses'} : null },
         create: async conn => { const ms = await limiter(conn).create(); return ms > 0 ? {retryMs: ms} : null },
       },
     })
@@ -74,8 +82,18 @@ export class Room extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
   }
   // The room's table. Deleting an expired room (see alarm) removes it too, and this object can be
-  // used again before Cloudflare unloads it, so it's checked on every new connection.
-  ensure() { this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)') }
+  // used again before Cloudflare unloads it, so it's checked on every new connection. WITHOUT
+  // ROWID: the key is the table itself, with no separate index to update, so a write is billed
+  // as one row, not two. Rooms saved in the first table (kv, with an index) are moved over once.
+  ensure() {
+    if (this.ready) return
+    const sql = this.ctx.storage.sql
+    sql.exec('CREATE TABLE IF NOT EXISTS kv2 (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID')
+    try {
+      this.ctx.storage.transactionSync(() => { sql.exec('INSERT OR REPLACE INTO kv2 (k, v) SELECT k, v FROM kv'); sql.exec('DROP TABLE kv') })
+    } catch {} // (no kv table: nothing to move. Writes refused: tried again next time.)
+    this.ready = true
+  }
   // What the room knows about a connection (its id, network, code and start) is kept on the
   // WebSocket itself, so it survives hibernation
   conn(ws) {
@@ -102,63 +120,92 @@ export class Room extends DurableObject {
     await this.schedule()
     return new Response(null, {status: 101, webSocket: client})
   }
-  async webSocketMessage(ws, msg) { await this.run(() => this.core.message(this.conn(ws), msg)) }
+  async webSocketMessage(ws, msg) { await this.run(() => this.core.message(this.conn(ws), msg)); await this.reap() }
   async webSocketClose(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
   async webSocketError(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
 
   // The next alarm: soon after a connection that hasn't said hello yet opened (to close it if it
-  // never does), every minute while phones are in the room (to notice dead ones), else when the
-  // room expires. A room nobody ever got into needs no alarm (see alarm).
+  // never does), every SWEEP_MS while phones are in the room (to notice dead ones), else when the
+  // room expires. A room nobody ever got into needs no alarm (see alarm). Each setAlarm is billed
+  // as a row written, so an alarm already due by then isn't set again, and a new connection to a
+  // room already sweeping waits for that sweep (within SWEEP_MS) rather than one of its own.
+  // Never throws: a refused write leaves the alarm as it was.
   async schedule(fromAlarm = false) {
-    const now = Date.now()
-    let want = Infinity
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment() ?? {}
-      want = Math.min(want, a.uid ? now + SWEEP_MS : (a.at ?? now) + HELLO_MS)
-    }
-    if (want === Infinity) {
-      const meta = this.ctx.storage.sql.exec("SELECT v FROM kv WHERE k = 'meta'").toArray()[0]
-      if (!meta) return
-      want = (JSON.parse(meta.v).active ?? now) + ROOM_TTL_MS
-    }
-    // Never push a nearer alarm back: phones that keep reconnecting mustn't put the sweep off forever
-    const cur = fromAlarm ? null : await this.ctx.storage.getAlarm()
-    if (cur == null || cur > want) await this.ctx.storage.setAlarm(want)
+    try {
+      const now = Date.now()
+      let want = Infinity
+      for (const ws of this.ctx.getWebSockets()) {
+        const a = ws.deserializeAttachment() ?? {}
+        // Past its hello deadline: already closed (see reap), maybe still waiting for the other
+        // end's close. Counting it would set an alarm in the past, again and again.
+        if (!a.uid && now - (a.at ?? 0) >= HELLO_MS - 1000) continue
+        want = Math.min(want, a.uid ? now + SWEEP_MS : (a.at ?? now) + HELLO_MS)
+      }
+      if (want === Infinity) {
+        const meta = this.core.meta()
+        if (!meta) return
+        want = (meta.active ?? now) + ROOM_TTL_MS
+      }
+      // Never push a nearer alarm back: phones that keep reconnecting mustn't put the sweep off forever
+      const cur = fromAlarm ? null : await this.ctx.storage.getAlarm()
+      if (cur != null && (cur <= want || (!fromAlarm && cur <= now + SWEEP_MS))) return
+      await this.ctx.storage.setAlarm(want)
+    } catch (err) { console.warn('alarm not set', err?.message) }
   }
-  async alarm() {
+  // Close connections that went quiet: opened but never said hello (a stranger's idle socket,
+  // closed so it costs nothing), or a phone that went to sleep without closing its connection
+  // (so the others see it go). From the alarm, and at most every REAP_MS from messages.
+  async reap(force = false) {
     const now = Date.now()
+    if (!force && now - (this.reaped ?? 0) < REAP_MS) return
+    this.reaped = now
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() ?? {}
-      // Opened but never said hello: a stranger's idle socket, closed so it costs nothing
       // (>=, less a second: the alarm may fire a moment early)
       if (!a.uid) { if (now - (a.at ?? 0) >= HELLO_MS - 1000) { try { ws.close(4408, 'no hello') } catch {} } continue }
-      // A phone that went to sleep without closing its connection: close it, so the others see it go
       const seen = Math.max(this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0, a.at ?? 0)
       if (now - seen > DEAD_MS) { try { ws.close(4408, 'silent') } catch {} await this.run(() => this.core.closed(this.conn(ws))) }
     }
+  }
+  async alarm() {
+    const now = Date.now()
+    await this.reap(true)
     this.ensure()
-    await this.run(() => this.core.sweep())
     const open = this.ctx.getWebSockets().filter(ws => (ws.deserializeAttachment() ?? {}).uid || now - ((ws.deserializeAttachment() ?? {}).at ?? 0) < HELLO_MS - 1000)
-    if (!open.length && this.core.expired()) { this.core.discard(); await this.ctx.storage.deleteAll(); return }
+    if (!open.length && this.core.expired()) {
+      this.core.discard()
+      try { await this.ctx.storage.deleteAll(); this.ready = false } catch (err) { console.warn('room not deleted', err?.message); await this.retryAlarm() }
+      return
+    }
     await this.schedule(true)
   }
+  async retryAlarm() { try { await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000) } catch {} }
 }
 
 // Limits per network, saved in the limiter's own storage (it's unloaded when idle, and in-memory
-// counts would start again each time)
+// counts would start again each time). Wrong guesses are only counted in memory, and saved when
+// they start a block: a row written per guess would let a guessing script use up the account's
+// rows for the day (and every room's saves with them). A count lost to unloading is of guesses
+// far enough apart for the limiter to go idle in between.
 const GUESSES = 30, GUESS_WINDOW_MS = 60 * 1000, BLOCK_MS = 60 * 1000
 const CREATES = 20, CREATE_WINDOW_MS = 60 * 60 * 1000
 export class Limiter extends DurableObject {
-  async load() { return (await this.ctx.storage.get('s')) ?? {fails: [], creates: [], blockedUntil: 0} }
+  async load() {
+    if (this.s) return this.s
+    const s = (await this.ctx.storage.get('s')) ?? {fails: [], creates: [], blockedUntil: 0}
+    return this.s ??= s
+  }
   // How long this network must wait before joining a game it isn't in (0: it needn't)
   async blocked() { const s = await this.load(); return Math.max(0, s.blockedUntil - Date.now()) }
-  // A wrong guess. Too many in a minute: blocked for a while.
+  // A wrong guess. Too many in a minute: blocked for a while. While blocked it isn't counted, and
+  // the answer is how long to wait (else 0: this guess may go ahead).
   async strike() {
     const now = Date.now(), s = await this.load()
+    if (s.blockedUntil > now) return s.blockedUntil - now
     s.fails = s.fails.filter(t => now - t < GUESS_WINDOW_MS)
     s.fails.push(now)
-    if (s.fails.length >= GUESSES) { s.blockedUntil = now + BLOCK_MS; s.fails = [] }
-    await this.ctx.storage.put('s', s)
+    if (s.fails.length >= GUESSES) { s.blockedUntil = now + BLOCK_MS; s.fails = []; await this.ctx.storage.put('s', s) }
+    return 0
   }
   // A new game: 0 if this network may start one (and counts it), else how long until it may
   async create() {

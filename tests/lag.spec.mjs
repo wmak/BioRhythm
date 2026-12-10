@@ -70,7 +70,7 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   // One spinner round the status dot for the whole app, not a note on Ben's card, and no text
   // in the header (it would shift the buttons)
   await expect(a.locator('#status-dot')).toHaveClass(/sending/)
-  await expect(a.locator('#status-text')).toHaveText('')
+  await expect(a.locator('#game .bar')).not.toContainText(/sending|catching|waiting|connection/i)
   await expect(card(a, 'Ben').locator('.st')).not.toContainText(/sending/i)
   // Then it lands on Ben's phone, once, and Ann's view never jumps
   await expect(myLife(b)).toHaveText('18', {timeout: 15000})
@@ -82,7 +82,7 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   }
 })
 
-test('poison set from the table on a sleeping player shows at once, queued, and arrives on wake', async ({browser}) => {
+test('poison set from the table on a sleeping player shows at once, everywhere, and is there when they wake', async ({browser}) => {
   const a = await phone(browser, 'Ann'), t = await phone(browser, 'Table', {width: 844, height: 390})
   const code = await host(a)
   await table(t, code)
@@ -94,8 +94,9 @@ test('poison set from the table on a sleeping player shows at once, queued, and 
   await t.locator('#seat-poison-start').click()
   await expect(t.locator('#seat-poison-v')).toHaveText('1', {timeout: 500})
   await t.locator('#seat-panel-close').click()
-  await expect(annSeat.locator('.seat-away')).toHaveText('changes queued')
+  // The server has it already: nothing is held back for Ann's phone
+  await expect(annSeat.locator('.seat-badge', {hasText: '☠'})).toHaveText('☠1')
+  await expect(annSeat).not.toContainText(/queued/)
   await a.evaluate(() => { window.__offline = false })
   await expect(a.locator('#poison-v')).toHaveText('1', {timeout: 10000})
-  await expect(annSeat.locator('.seat-away')).toHaveCount(0)
 })

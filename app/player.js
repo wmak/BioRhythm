@@ -1,15 +1,14 @@
 // The player's screen: my life, the other players' cards, 1v1, counters, commander damage, breaks.
-import {clamp} from '../rules.js'
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark} from './dice.js'
 import {$, CMD_LETHAL, POISON_LETHAL, artBg, store} from './env.js'
 import {bindHold, tileTap} from './input.js'
-import {openRevert} from './log.js'
-import {allPlayers, allTableSeats, artOf, cleanRec, cmdArt, cmdLabel, currentEpoch, histOf, known, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
+import {openRevert, rollText, tapRows} from './log.js'
+import {allPlayers, allTableSeats, artOf, cmdArt, cmdLabel, currentEpoch, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
 import {myArt} from './prefs.js'
-import {sendAdjust, sendOp} from './queues.js'
-import {catchingUp, changeCmd, changeLife, connect, deltaSum, game, isStandIn, me, myHist, networkDown, players, publish, redraw, room, roomCode, selfUserId} from './sync.js'
-import {locals, tableMode} from './table.js'
+import * as St from './store.js'
+import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, setBreakOn} from './sync.js'
+import {tableMode} from './table.js'
 
 export function renderMe() {
   if (!me) return
@@ -38,9 +37,11 @@ export function renderMe() {
 // both totals pinned at the top (each with − / +, hold for ±5), and every change to either
 // total listed underneath, newest first, with the running total after it.
 export const fmtD = d => (d > 0 ? '+' : '−') + Math.abs(d)
+// My opponents for 1v1: the other phones and a table display's seats (people without a phone)
+export const duelOpps = () => ({...allPlayers(), ...Object.fromEntries(allTableSeats().map(t => [t.id, t]))})
 export function renderDuel() {
   if (!me) return
-  const opps = Object.keys(allPlayers())
+  const opps = Object.keys(duelOpps())
   const on = !!me.ledger && opps.length <= 1
   const was = $('game').classList.contains('duel-on')
   $('game').classList.toggle('duel-on', on)
@@ -55,7 +56,7 @@ export function renderDuel() {
   if (!on) return
 
   const oid = opps[0]
-  const o = oid ? allPlayers()[oid] : null
+  const o = oid ? duelOpps()[oid] : null
   $('duel-me').style.setProperty('--c', me.color)
   $('duel-me-name').textContent = me.name
   $('duel-me-life').textContent = me.life
@@ -67,13 +68,13 @@ export function renderDuel() {
   if (o?.poison) $('duel-opp-name').textContent += ` · ☠ ${o.poison}`
   $('duel-opp').classList.toggle('empty', !o)
 
-  const mine = myHist.map(e => ({...e, side: 'me'}))
-  const theirs = (oid ? histOf(oid) : []).filter(e => !e.p).map(e => ({...e, side: 'opp'}))
-  let rows = [...mine, ...theirs].sort((a, b) => b.t - a.t)
-  // Both phones log the same reset; show it once
-  rows = rows.filter((e, i) => e.k === 'r' ? !rows.slice(0, i).some(x => x.k === 'r' && Math.abs(x.t - e.t) < 10000)
-    : e.k === 'v' ? !rows.slice(0, i).some(x => x.k === 'v' && x.to === e.to) : true)
-  if (!rows.some(e => e.k === 'r')) rows.push({t: me.epoch || 0, d: 0, af: me.start, k: 'r'})
+  // The game's Log (the server keeps one for everyone), newest first: our two totals' changes,
+  // and the resets, reverts and rolls between them
+  const name = id => id === selfUserId ? me.name : St.S.players[id]?.name
+  let rows = St.logRows().filter(e => !e.p && (['r', 'rs', 'v', 'x'].includes(e.k) || (['l', 'c'].includes(e.k) && (e.who === selfUserId || e.who === oid))))
+    .map(e => ({...e, t: e.tt ?? e.at, side: e.who === selfUserId ? 'me' : 'opp', by: e.by === e.who ? '' : name(e.by) ?? e.bn, from: name(e.from) ?? e.fn}))
+    .sort((a, b) => b.n - a.n || b.t - a.t)
+  if (!rows.some(e => e.k === 'r' || e.k === 'rs')) rows.push({t: 0, d: 0, af: me.start, k: 'r'})
   const cell = e => {
     const c = document.createElement('div')
     c.className = 'duel-cell'
@@ -93,12 +94,12 @@ export function renderDuel() {
     const time = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
     if (e.k === 'v' || e.k === 'rs') {
       row.className = 'duel-row reset'
-      row.textContent = `↺ ${e.by || 'Someone'} ${e.k === 'rs' ? 'restored the game from' : 'reverted to'} ${new Date(e.to).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+      row.textContent = `↺ ${name(e.by) ?? e.bn ?? 'Someone'} ${e.k === 'rs' ? 'restored the game from' : 'reverted to'} ${new Date(e.toAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
       return row
     }
     if (e.k === 'x') {
       row.className = 'duel-row reset'
-      row.textContent = e.txt
+      row.textContent = rollText(e)
       return row
     }
     if (e.k === 'r') {
@@ -107,16 +108,17 @@ export function renderDuel() {
       return row
     }
     row.className = 'duel-row' + (i === 0 ? ' latest' : '') + (e.x ? ' undone' : '')
-    row.onclick = () => openRevert(e.t + 300)
+    if (Number.isFinite(e.n)) { row.classList.add('tappable'); row.tap = () => openRevert(e.n, e.t) }
     const t = document.createElement('div'); t.className = 'duel-time'; t.textContent = time
     row.append(cell(e.side === 'me' ? e : null), t, cell(e.side === 'opp' ? e : null))
     return row
   }))
 }
+tapRows($('duel-list'))
 bindHold($('duel-me-minus'), () => n => changeLife(-n))
 bindHold($('duel-me-plus'), () => n => changeLife(n))
 export const duelOpp = sign => () => {
-  const oid = Object.keys(allPlayers())[0]
+  const oid = Object.keys(duelOpps())[0]
   return oid ? n => { sendAdjust(oid, sign * n); navigator.vibrate?.(8) } : null
 }
 bindHold($('duel-opp-minus'), duelOpp(-1))
@@ -126,7 +128,7 @@ bindHold($('duel-opp-plus'), duelOpp(1))
 // Poison stays out of sight until someone in the game has some; a quiet ☠ adds the first one
 export let poisonEpoch = store.get('biorhythm:poisonEpoch', 0) // the game in which poison was first used
 export function updatePoisonFlag() {
-  const recs = [me, ...Object.values(allPlayers()), ...(tableMode ? Object.values(locals) : [])]
+  const recs = [me, ...Object.values(St.players())]
   const ep = currentEpoch()
   // Once anyone has had poison this game it stays visible (so − can take it back to 0)
   if (recs.some(p => p?.poison > 0) && poisonEpoch !== ep) { poisonEpoch = ep; store.set('biorhythm:poisonEpoch', ep) }
@@ -168,16 +170,12 @@ export function renderCounters() {
 }
 export function setPoison(n) {
   if (!me) return
-  me.poison = Math.max(0, Math.min(99, me.poison + n))
-  publish()
+  changeMine({kind: 'poison', d: n})
   navigator.vibrate?.(8)
 }
 export function castCommander(i, n) {
   if (!me) return
-  const tax = [...me.tax]
-  tax[i] = clamp((tax[i] ?? 0) + n, 0, 99)
-  me.tax = tax
-  publish()
+  changeMine({kind: 'tax', i, d: n})
   navigator.vibrate?.(8)
 }
 // Poison and tax tiles work like the life panel: tap the left half to lower, the right to raise
@@ -192,9 +190,8 @@ for (const i of [0, 1]) {
 }
 
 // ---------- Breaks ----------
-// A player on a break can be called back once per break. The call lives in the caller's own
-// player state ({calls: {[me]: myBreak}}), so it still reaches a phone that was asleep:
-// my phone notices it whenever it next hears from the caller.
+// A player on a break can be called back once per break (the server keeps who called), so a
+// call still reaches a phone that was asleep: it says so when it next hears from the server.
 export function renderBreak() {
   const on = !!me?.brk
   $('me-break').hidden = !on
@@ -208,13 +205,10 @@ export function renderBreak() {
 }
 
 export function setBreak(on) {
-  me.brk = on ? Date.now() : null
-  me.brkCalled = null
   if (on && 'Notification' in window && Notification.permission === 'default') {
     Notification.requestPermission().catch(() => {})
   }
-  publish()
-  redraw()
+  setBreakOn(on)
 }
 $('menu-break').onclick = () => { $('menu-sheet').close(); setBreak(!me?.brk) }
 $('me-back').onclick = () => setBreak(false)
@@ -230,26 +224,13 @@ window.addEventListener('pointerup', e => {
 
 export function callBack(id) {
   const p = playerRec(id)
-  if (!p?.brk || p.brkCalled || me.calls[id] === p.brk) return
-  // Keep only calls for breaks that are still going
-  const calls = Object.fromEntries(Object.entries(me.calls).filter(([uid, b]) => playerRec(uid)?.brk === b))
-  me.calls = {...calls, [id]: p.brk}
-  publish()
-  redraw()
+  if (!p?.brk || p.brkCalled) return
+  callBackTo(id)
   navigator.vibrate?.(15)
 }
 
-export function checkCallback() {
-  if (!me?.brk || me.brkCalled || !selfUserId) return
-  const recs = {...known, ...Object.fromEntries(Object.entries(players?.getAll() ?? {}).map(([id, p]) => [id, cleanRec(p)]).filter(([, p]) => p))}
-  for (const [id, p] of Object.entries(recs)) {
-    if (id !== selfUserId && p?.calls?.[selfUserId] === me.brk) { breakCalled(p.name); return }
-  }
-}
-
+// I was called back from my break (once per break, see checkCalled in sync.js)
 export function breakCalled(name) {
-  me.brkCalled = name
-  publish()
   const msg = `${name} is calling you back to the table`
   navigator.vibrate?.([300, 150, 300, 150, 300])
   beep()
@@ -307,7 +288,7 @@ bindHold($('others'), e => {
 })
 
 export function renderOthers() {
-  if (!players) return
+  if (!room) return
   renderDuel()
   const all = allPlayers()
   const online = onlineUsers()
@@ -323,7 +304,6 @@ export function renderOthers() {
     const atTable = onlineTables() ? allTableSeats().map(t => t.name) : []
     msg.textContent = networkDown() ? "Can't reach the network. Check Wi-Fi or mobile data: your changes are kept here and sent when you're back."
       : atTable.length ? `Everyone else is on the table display (${atTable.join(', ')}). Tap the code above to invite more phones.`
-      : isStandIn() ? `Nobody has started game ${roomCode} yet. Check the code, or tap it above to invite others.`
       : 'Waiting for other players… tap the code above to invite them.'
     box.replaceChildren(msg)
     return
@@ -335,8 +315,7 @@ export function renderOthers() {
     el.style.setProperty('--c', p.color)
     el.dataset.id = id
     const n = document.createElement('span'); n.className = 'n'; n.textContent = p.name
-    const queued = p.queuedLife ?? 0, waiting = p.pend?.length ?? 0
-    const l = document.createElement('span'); l.className = 'l'; l.textContent = p.stale === 'restore' ? '?' : p.life
+    const l = document.createElement('span'); l.className = 'l'; l.textContent = p.life
     // Like a commander damage card: the name is a header on the card, and the commander art sits
     // only behind the number, in a tile of its own
     const tile = document.createElement('div'); tile.className = 'card-tile'
@@ -350,7 +329,7 @@ export function renderOthers() {
     tile.append(l)
     el.append(n, tile)
     // Every card has the same rows: name, then the tile with life and one status line that
-    // truncates. Break, queued and poison all share that line so no card grows.
+    // truncates. Break and poison share that line so no card grows.
     const st = document.createElement('span'); st.className = 'st'
     const bits = []
     if (p.poison) {
@@ -359,16 +338,12 @@ export function renderOthers() {
     }
     if (p.brk) {
       el.classList.add('on-break')
-      const called = p.brkCalled || me.calls[id] === p.brk
       const b = document.createElement('button')
       b.className = 'callback'
-      b.disabled = !!called
-      b.textContent = p.brkCalled ? `☕ ${p.brkCalled} called` : called ? '☕ Called' : '☕ Call back'
+      b.disabled = !!p.brkCalled
+      b.textContent = p.brkCalled ? `☕ ${p.brkCalled} called` : '☕ Call back'
       b.dataset.callback = id
       bits.push(b)
-    } else if (waiting && !online.has(id)) {
-      // Changes waiting for that phone to come back (while it's here, the dot's spinner shows them)
-      bits.push(queued ? `${queued > 0 ? '+' : '−'}${Math.abs(queued)} queued` : 'queued')
     }
     bits.forEach((b, k) => { if (k) st.append(' · '); st.append(b) })
     tile.append(st)
@@ -388,9 +363,8 @@ export function renderOthers() {
 
 // ---------- My commander damage, dealt to others ----------
 // A card above the opponents, folded by default: tap an opponent's tile to record damage my
-// commander did to them. It goes to their phone (which owns their total and logs "by me"),
-// the same way as any change from another phone. Values come from their published state, plus
-// my changes still on their way.
+// commander did to them, like any change to another player. Values include my changes still on
+// their way.
 export let dealtOpen = store.get('biorhythm:dealtOpen', false)
 export function renderDealt() {
   const box = $('dealt')
@@ -405,9 +379,7 @@ export function renderDealt() {
   const dealt = id => {
     const vals = (all[id].cmd?.[selfUserId] || []).slice(0, mine)
     while (vals.length < mine) vals.push(0)
-    // Values already include my changes on their way (project); say so while they're asleep
-    const queued = !onlineUsers().has(id) && !!all[id].pend?.some(op => op.kind === 'cmd' && op.src === selfUserId)
-    return {vals, queued}
+    return vals
   }
   $('dealt-summary').textContent = "⚔ My Commander's Damage" // the same title open or folded
   if (!dealtOpen) return
@@ -415,11 +387,11 @@ export function renderDealt() {
   grid.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
   grid.replaceChildren(...ids.map(id => {
     const p = all[id]
-    const {vals, queued} = dealt(id)
+    const vals = dealt(id)
     const cell = document.createElement('div')
     cell.className = 'cmd-cell' + (mine === 2 ? ' partners' : '')
     cell.style.setProperty('--c', p.color)
-    const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = p.name + (queued ? ' · queued' : '')
+    const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = p.name
     cell.append(nm)
     vals.forEach((v, i) => {
       const chip = document.createElement('div')
@@ -445,7 +417,7 @@ bindHold($('dealt-grid'), e => {
   const r = chip.getBoundingClientRect()
   const sign = e.clientX < r.left + r.width / 2 ? -1 : 1
   const {id} = chip.dataset, i = +chip.dataset.i
-  return n => { sendOp(id, {kind: 'cmd', src: selfUserId, i, d: sign * n, srcName: me.name}); renderDealt(); navigator.vibrate?.(8) }
+  return n => { sendOp(id, {kind: 'cmd', src: selfUserId, i, d: sign * n}); navigator.vibrate?.(8) }
 })
 
 export function updateStatus() {
@@ -453,54 +425,44 @@ export function updateStatus() {
   const users = onlineUsers().size
   // A table display counts as company: its own seats are players too
   const table = onlineTables() > 0
-  const live = users > 0 || table
-  const down = !live && networkDown()
+  const down = networkDown()
+  const live = !down && (users > 0 || table)
   $('status-dot').classList.toggle('live', live)
   $('status-dot').classList.toggle('down', down)
   // Player count sits in the code chip so the top bar fits small phones
   $('peer-count').textContent = live ? `${users + 1 + (table ? allTableSeats().length : 0)}` : ''
-  renderOthers() // sets the status text too (see showStatus)
+  renderOthers() // sets the spinners round the dot too (see showStatus)
 }
 // Where this phone (or table) stands with the game, most important first. The header's dot and
-// the invite sheet's explanation both read it, so they always agree. kind:
+// the connection page's explanation both read it, so they always agree. kind:
 //   down        no way to reach anyone (offline, or no connection to the game server)
 //   connecting  reaching the game server (a new game isn't made until the server has agreed)
-//   catching    just opened or woke up: hearing the others' latest totals first
-//   sending     changes on their way to phones that are here
+//   sending     my changes on their way to the server
 //   live        connected, with other phones (or a table display) in the game
 //   waiting     connected, and nobody else is here yet
 export function connectionState() {
   const phones = onlineUsers(), tables = onlineTables()
   const live = phones.size > 0 || tables > 0
-  const all = allPlayers()
-  const sending = Object.keys(all).some(id => phones.has(id) && all[id].pend?.length)
-  // Changes kept for players whose phones are asleep, delivered when they're back
-  const queuedFor = Object.keys(all).filter(id => !phones.has(id) && all[id].pend?.length).map(id => all[id].name)
-  const down = !live && networkDown()
-  // Catching up means something only with players to hear from (a new game alone has none)
-  const catching = catchingUp() && Object.keys(all).length > 0
-  const kind = down ? 'down' : room?.isReady?.() === false ? 'connecting' : catching ? 'catching'
-    : sending ? 'sending' : live ? 'live' : 'waiting'
-  return {kind, phones: phones.size, tables, queuedFor, offline: navigator.onLine === false}
+  const down = networkDown()
+  const kind = down ? 'down' : room?.isReady?.() === false ? 'connecting'
+    : St.sending() ? 'sending' : live ? 'live' : 'waiting'
+  // rewind: a reset or revert of mine is waiting to be sent (shown on the dot even when down)
+  return {kind, phones: phones.size, tables, offline: navigator.onLine === false, rewind: St.rewindPending()}
 }
-// The status can change with nothing to redraw (catching up ends, a connection drops, the game
-// is made on the server): keep the dot current, as the invite sheet keeps its explanation
+// The status can change with nothing to redraw (a connection drops, the game is made on the
+// server): keep the dot current, as the connection page keeps its explanation
 setInterval(() => { if (me && !tableMode) showStatus() }, 500)
 // The top bar's one line of status
 function showStatus() {
-  const {kind} = connectionState()
-  const down = kind === 'down'
-  // Only "No connection" is written in the header (it's crowded); the rest is on the dot, and
-  // tapping the code explains it (the invite sheet)
-  $('status-text').textContent = down ? 'No connection' : ''
-  $('status-text').classList.toggle('down', down)
-  // Spinners round the dot (they take no room in the header): yellow while catching up, green
-  // while sending, grey and slow while connecting or waiting for anyone else to join
+  const {kind, rewind} = connectionState()
+  // No words in the header, not even "No connection" (it's crowded): the status is on the dot,
+  // and tapping the code explains it (the connection page, over the QR code)
+  // Spinners round the dot (they take no room in the header): green while sending, grey and
+  // slow while connecting or waiting for anyone else to join
   const waiting = kind === 'waiting' || kind === 'connecting'
-  $('status-dot').classList.toggle('catching', kind === 'catching')
-  $('status-dot').classList.toggle('sending', kind === 'sending')
+  $('status-dot').classList.toggle('sending', kind === 'sending' || (kind === 'down' && rewind))
   $('status-dot').classList.toggle('waiting', waiting)
-  $('share').setAttribute('aria-label', 'Show room code and connection' + (kind === 'catching' ? ' (catching up)' : kind === 'sending' ? ' (sending changes)' : waiting ? ' (waiting for players)' : ''))
+  $('share').setAttribute('aria-label', 'Show room code and connection' + (kind === 'sending' ? ' (sending changes)' : waiting ? ' (waiting for players)' : ''))
 }
 
 // ---------- Commander damage ----------

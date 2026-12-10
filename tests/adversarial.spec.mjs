@@ -1,11 +1,13 @@
 import {test, expect} from '@playwright/test'
 import {host, join, myLife, card, tapHalf, wait, track, inject} from './helpers.mjs'
 
-// Hostile and careless input, from the adversarial review. A hostile peer is played by a raw connection to the room (inject in helpers.mjs; it never runs the app).
+// Hostile and careless input, from the adversarial review. A hostile phone is played by a raw
+// connection to the room (inject in helpers.mjs; it never runs the app). The server carries out
+// every change, so these check that it refuses or cleans what a hostile phone sends.
 const EVIL = 'evil0001'
 const uidOf = page => page.evaluate(() => localStorage.getItem('testroom:uid'))
-const epochOf = (page, code) => page.evaluate(c => JSON.parse(localStorage.getItem('biorhythm:room:' + c)).epoch, code)
-const rid = () => [...Array(16)].map(() => Math.floor(Math.random() * 16).toString(16)).join('')
+let n = 0
+const opId = () => `adv${++n}x${Math.random().toString(36).slice(2, 8)}`
 
 // Like tests/helpers.mjs phone(), but page errors are collected instead of thrown
 async function phone(browser, name) {
@@ -30,11 +32,13 @@ async function pair(browser) {
   return {a, b, code}
 }
 
-test('H1 a game write with an absurd epoch must not freeze other players\' totals or block Reset', async ({browser}) => {
+test('H1 malformed resets and reverts from a hostile phone must not freeze other players\' totals or block Reset', async ({browser}) => {
   const {a, b, code} = await pair(browser)
   await tapHalf(b.locator('#tap-minus'), 'left', 3)
   await expect(card(a, 'Ben').locator('.l')).toHaveText('17')
-  await inject(a, code, {type: 'state', name: 'game', v: {start: 40, epoch: 8e15}, at: Date.now() + 50})
+  await inject(a, code, {type: 'revert', id: 'h1a', to: 8e15})
+  await inject(a, code, {type: 'restore', id: 'h1b', to: 'zz'})
+  await inject(a, code, {type: 'ops', ops: [{id: 'h1c', to: 'nobody', kind: 'life', d: -5}, {id: 'h1d', to: await uidOf(b), kind: 'life', d: 1e9}]})
   await wait(a, 800)
   await tapHalf(b.locator('#tap-minus'), 'left', 1)
   await wait(a, 800)
@@ -44,10 +48,9 @@ test('H1 a game write with an absurd epoch must not freeze other players\' total
   await expect.soft(myLife(b), 'Reset still works').toHaveText('20', {timeout: 5000})
 })
 
-test('H2 a forged commander-damage request from a made-up seat must be refused', async ({browser}) => {
+test('H2 forged commander damage from a made-up seat must be refused', async ({browser}) => {
   const {a, code} = await pair(browser)
-  const to = await uidOf(a), epoch = await epochOf(a, code)
-  await inject(a, code, {type: 'req', name: 'adjust', rid: 'x1', to, data: {to, kind: 'cmd', src: 'Lghost', i: 0, d: 21, rid: rid(), epoch}})
+  await inject(a, code, {type: 'ops', ops: [{id: opId(), to: await uidOf(a), kind: 'cmd', src: 'Lghost', i: 0, d: 21}]})
   await wait(a, 1000)
   await expect.soft(myLife(a)).toHaveText('20')
   await expect.soft(a.locator('#me')).not.toHaveClass(/dead/)
@@ -65,85 +68,83 @@ test('H3 a full localStorage must not stop my total from reaching other phones',
   expect.soft(a.errors, 'no uncaught errors').toEqual([])
 })
 
-test('M1 a roll or pick stamped far in the future must not switch off dice for good', async ({browser}) => {
+test('M1 malformed rolls and picks must not switch off dice', async ({browser}) => {
   const {a, b, code} = await pair(browser)
-  const epoch = await epochOf(a, code)
-  await inject(a, code, {type: 'state', name: 'game', at: Date.now() + 50,
-    v: {start: 20, epoch, ledger: false, ledgerAt: epoch, roll: {kind: 'die', sides: 20, result: 20, by: 'x', at: 8e15}}})
-  await wait(a, 4500) // the forged roll's own overlay is gone by now
+  await inject(a, code, {type: 'roll', sides: 1e9})
+  await inject(a, code, {type: 'roll', sides: 'x'})
+  await inject(a, code, {type: 'pick', mode: {evil: 1}, asker: ['zz']})
+  await wait(a, 4500) // a pick it did make has been shown and gone by now
   await b.locator('#rng-open').click()
   await b.locator('#rng-dice button[data-sides="20"]').click()
   await expect.soft(a.locator('#roll-show'), 'Ann sees Ben\'s real roll').toBeVisible({timeout: 3000})
-  // What the phone remembers about rolls (per room) holds only believable times
-  const seen = await a.evaluate(c => Object.keys(localStorage).filter(k => k.includes('Seen')).map(k => JSON.parse(localStorage.getItem(k))), code)
-  expect.soft(seen.length, 'roll and pick times are remembered').toBeGreaterThan(0)
-  for (const v of seen) expect.soft(v, 'nothing absurd saved on the phone').toBeLessThan(Date.now() + 86400000)
+  // What the phone remembers about rolls (per room) is only believable
+  const seen = await a.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('biorhythm:shown:')).map(k => JSON.parse(localStorage.getItem(k))))
+  expect.soft(seen.length, 'the last roll or pick shown is remembered').toBeGreaterThan(0)
+  for (const v of seen) expect.soft(v, 'nothing absurd saved on the phone').toBeLessThan(1e6)
 })
 
-test('M2 one peer\'s Log entries must not push everyone else\'s out of the Log', async ({browser}) => {
+test('M2 one phone flooding the Log must not push everyone else\'s lines out of it', async ({browser}) => {
   const {a, code} = await pair(browser)
   await tapHalf(a.locator('#tap-minus'), 'left', 3)
-  await inject(a, code, {type: 'ustate', name: 'hist', v: Array.from({length: 130}, (_, i) => ({t: 8e15 + i, k: 'x', txt: ''}))})
+  for (let k = 0; k < 3; k++) await inject(a, code, {type: 'ops', ops: Array.from({length: 45}, () => ({id: opId(), to: EVIL, kind: 'life', d: -1}))})
   await wait(a, 800)
   await a.locator('#hist-open').click()
   await expect.soft(a.locator('#hist-list .hist-row', {hasText: 'Ann'}).first()).toBeVisible({timeout: 3000})
 })
 
-test('M3 a peer claiming to be the table must not write Log lines in another player\'s name', async ({browser}) => {
+test('M3 a phone (even a table) cannot write Log lines of its own making', async ({browser}) => {
   const {a, code} = await pair(browser)
-  await inject(a, code, {type: 'ustate', name: 'role', v: 'table'})
-  await inject(a, code, {type: 'ustate', name: 'hist', v: [{t: Date.now(), d: -19, af: 1, k: 'l', who: 'Ben', color: '#a7c7f9', by: 'Ben'}]})
+  await inject(a, code, {as: 'table', type: 'hist', v: [{t: Date.now(), d: -19, af: 1, k: 'l', who: 'Ben', by: 'Ben'}]})
+  await inject(a, code, {as: 'table', type: 'ustate', name: 'hist', v: [{t: Date.now(), d: -19, af: 1, k: 'l', who: 'Ben', by: 'Ben'}]})
   await wait(a, 800)
   await a.locator('#hist-open').click()
   await expect.soft(a.locator('#hist-list .hist-row', {hasText: '→ 1'})).toHaveCount(0)
 })
 
-test('M4 made-up player records must not fill the screen with ghost players', async ({browser}) => {
+test('M4 made-up players must not fill the screen or the phone', async ({browser}) => {
   const {a, code} = await pair(browser)
-  for (let i = 0; i < 30; i++) await inject(a, code, {type: 'ustate', name: 'player', from: 'ghost' + i, v: {name: 'Ghost ' + i, life: 20, epoch: 1, pad: 'x'.repeat(12000)}})
+  for (let i = 0; i < 30; i++) await inject(a, code, {from: 'ghost' + i, profile: {name: 'Ghost ' + i, pad: 'x'.repeat(12000)}})
   await wait(a, 1500)
   expect.soft(await a.locator('#others .other').count(), 'cards on Ann\'s phone').toBeLessThanOrEqual(8)
-  expect.soft(await a.evaluate(c => localStorage.getItem('biorhythm:known:' + c).length, code), 'bytes remembered about other players').toBeLessThan(50000)
+  expect.soft(await a.evaluate(c => localStorage.getItem('biorhythm:snap:' + c).length, code), 'bytes kept about the game').toBeLessThan(50000)
 })
 
-test('L1 a malformed pick (ids not a list) must not throw inside the game handler', async ({browser}) => {
+test('L1 malformed picks must not throw inside the game handler', async ({browser}) => {
   const {a, code} = await pair(browser)
-  const epoch = await epochOf(a, code), id = await uidOf(a)
-  await inject(a, code, {type: 'state', name: 'game', at: Date.now() + 50,
-    v: {start: 20, epoch, ledger: false, ledgerAt: epoch, first: {id, ids: 'zz', name: 'x', at: Date.now()}}})
+  await inject(a, code, {type: 'pick', mode: 'opp', asker: {x: 1}})
+  await inject(a, code, {type: 'pick', mode: 'opp', ids: 'zz'})
   await wait(a, 800)
   expect.soft(a.errors).toEqual([])
 })
 
-test('L2 odd values in a peer\'s record are shown sanely', async ({browser}) => {
+test('L2 odd values from a hostile phone are shown sanely', async ({browser}) => {
   const {a, code} = await pair(browser)
-  await inject(a, code, {type: 'ustate', name: 'player', v: {name: '‮​\n😀' + 'W'.repeat(60), life: 1e308, poison: 1e308, epoch: await epochOf(a, code), stale: 'restore'}})
+  await inject(a, code, {profile: {name: '\u202e\u200b\n😀' + 'W'.repeat(60), color: 'red', commanders: 7}})
+  await inject(a, code, {type: 'ops', ops: [{id: opId(), to: EVIL, kind: 'life', d: 1e308}, {id: opId(), to: EVIL, kind: 'poison', d: 200}]})
   await wait(a, 800)
   const evil = a.locator(`#others .other[data-id="${EVIL}"]`)
   await expect.soft(evil.locator('.l'), 'life is a plain number of sensible size').toHaveText(/^-?\d{1,4}$/)
   await expect.soft(evil.locator('.pz')).toHaveText(/^☠\d{1,2}$/)
-  expect.soft(await evil.locator('.n').textContent(), 'no bidi override or zero-width characters in a name').not.toMatch(/[‪-‮⁦-⁩​-‏\n]/)
+  expect.soft(await evil.locator('.n').textContent(), 'no bidi override or zero-width characters in a name').not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\n]/)
 })
 
-test('M5 a peer can only change my life so fast', async ({browser}) => {
+test('M5 another phone can only change my life so fast', async ({browser}) => {
   const {a, code} = await pair(browser)
-  const to = await uidOf(a), epoch = await epochOf(a, code)
-  await Promise.all(Array.from({length: 80}, () =>
-    inject(a, code, {type: 'req', name: 'adjust', rid: rid(), to, data: {to, d: -1, rid: rid(), epoch}})))
+  const to = await uidOf(a)
+  for (let k = 0; k < 2; k++) await inject(a, code, {type: 'ops', ops: Array.from({length: 40}, () => ({id: opId(), to, kind: 'life', d: -1}))})
   await wait(a, 1500)
   const life = Number(await myLife(a).textContent())
   expect.soft(life, 'some changes go through').toBeLessThan(20)
   expect.soft(life, 'but not all 80 at once').toBeGreaterThan(-60)
 })
 
-test('L5 art claiming huge dimensions is not shown', async ({browser}) => {
+test('L5 art that isn\'t a Scryfall image address is never shown', async ({browser}) => {
   const {a, code} = await pair(browser)
   // A valid PNG header that claims 40000 x 40000 pixels
   const png = Buffer.alloc(33)
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(png)
   png.writeUInt32BE(40000, 16); png.writeUInt32BE(40000, 20)
-  await inject(a, code, {type: 'ustate', name: 'player', v: {name: 'Eve', life: 20, epoch: await epochOf(a, code)}})
-  await inject(a, code, {type: 'ustate', name: 'art', v: ['data:image/png;base64,' + png.toString('base64')]})
+  await inject(a, code, {profile: {name: 'Eve', art: ['data:image/png;base64,' + png.toString('base64'), 'https://example.com/x.jpg']}})
   await expect(a.locator(`#others .other[data-id="${EVIL}"]`)).toBeVisible()
   await a.waitForTimeout(500)
   expect(await a.locator(`#others .other[data-id="${EVIL}"] .other-art div`).count()).toBe(0)

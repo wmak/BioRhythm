@@ -1,13 +1,13 @@
 // The share sheet, the menu, reset, and sheet close buttons.
 import qrcode from '../vendor/qrcode.js'
-import {myRollName} from './dice.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
 import {connectionState} from './player.js'
-import {allPlayers, currentEpoch, onlineUsers, playerRec, tableSeatsOf} from './peers.js'
-import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, removePlayer, role, room, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
-import {tableAdopt, tableGame, tableMode} from './table.js'
+import {allPlayers, allTableSeats, isTable, playerRec, tableSeatsOf} from './peers.js'
+import * as St from './store.js'
+import {leaveGame, me, removePlayer, resetGame, room, roomCode, roomUrl, selfUserId, setMode} from './sync.js'
+import {tableMode} from './table.js'
 
 // ---------- Share sheet ----------
 export function openShare() {
@@ -39,34 +39,30 @@ function paintInvite() {
   $('share-code').textContent = showCode(roomCode)
   $('share-url').textContent = url
 }
-// The connection in words, at the top of the invite sheet: what the dot by the code means now
+// The connection in words, at the top of the connection page: what the dot by the code means now
 const andList = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1)
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 function paintConn() {
   const s = connectionState()
   const company = [s.phones ? plural(s.phones, 'other phone', 'other phones') : '', s.tables ? 'the table display' : ''].filter(Boolean)
   const [title, detail] = {
-    down: ['No connection', `${s.offline ? 'This phone is offline.' : "Can't reach the game server."} Check Wi-Fi or mobile data. Your changes are kept here and sent when you're back.`],
+    down: ['No connection', `${s.offline ? 'This phone is offline.' : "Can't reach the game server."} Check Wi-Fi or mobile data. ${s.rewind ? 'Your reset or revert is waiting here and is sent when you\'re back.' : "Your changes are kept here and sent when you're back."}`],
     connecting: ['Connecting…', 'Reaching the game server.'],
-    catching: ['Catching up…', "Getting the other phones' latest totals. Taps on other players wait a moment until it's done."],
-    sending: ['Sending…', `Your changes are on their way to ${andList(company)}.`],
+    sending: ['Sending…', company.length ? `Your changes are on their way to ${andList(company)}.` : 'Your changes are on their way to the game server.'],
     live: ['Connected', `In the game with ${andList(company)}.`],
     waiting: ['Connected', 'Nobody else is in this game yet. Share the code to invite them.'],
   }[s.kind]
-  const kept = s.queuedFor.length && s.kind !== 'down'
-    ? ` Changes for ${andList(s.queuedFor)} are kept until ${s.queuedFor.length === 1 ? 'their phone is' : 'their phones are'} back.` : ''
   $('conn-title').textContent = title
-  $('conn-detail').textContent = detail + kept
+  $('conn-detail').textContent = detail
   $('conn').classList.toggle('down', s.kind === 'down')
   // The same dot as the header's
   const dot = $('conn-dot')
   dot.classList.toggle('live', s.kind !== 'down' && s.phones + s.tables > 0)
   dot.classList.toggle('down', s.kind === 'down')
-  dot.classList.toggle('catching', s.kind === 'catching')
-  dot.classList.toggle('sending', s.kind === 'sending')
+  dot.classList.toggle('sending', s.kind === 'sending' || (s.kind === 'down' && s.rewind))
   dot.classList.toggle('waiting', s.kind === 'waiting' || s.kind === 'connecting')
 }
-// Everyone in the game, at the bottom of the invite sheet: this phone first, then the phones
+// Everyone in the game, at the bottom of the connection page: this phone first, then the phones
 // connected now (a table display with the seats it keeps for people without a phone), then
 // players whose phone is asleep or gone. Anyone but me can be removed from here: a connected
 // phone is disconnected by the server, and anyone removed can join again with the code.
@@ -96,12 +92,21 @@ function renderWho() {
   const online = new Set()
   for (const {userId: id} of Object.values(room?.getPeers() ?? {})) {
     online.add(id)
-    if (role?.get(id) === 'table') { const s = seats(id); out.push(row('Table', null, s ? `Connected · ${s}` : 'Connected', {remove: remove(id, 'the table', true)})) }
+    if (isTable(id)) { const s = seats(id); out.push(row('Table', null, s ? `Connected · ${s}` : 'Connected', {remove: remove(id, 'the table', true)})) }
     else { const p = playerRec(id), name = p?.name || 'Joining…'; out.push(row(name, p?.color, 'Connected', {remove: remove(id, p?.name || 'this player', true)})) }
   }
   for (const [id, p] of Object.entries(allPlayers())) {
     if (online.has(id)) continue
     out.push(row(p.name, p.color, 'Asleep or gone', {off: true, remove: remove(id, p.name, false)}))
+  }
+  // A table display that isn't connected (asleep, or closed without Exit), with its seats: it can
+  // be removed, seats and all, so a table that's gone doesn't leave its seats in the game for ever
+  const tables = new Set(allTableSeats().map(t => t.table))
+  for (const [id, p] of Object.entries(St.S.players)) if (p?.kind === 'table') tables.add(id)
+  for (const id of tables) {
+    if (online.has(id) || id === selfUserId) continue
+    const s = seats(id)
+    out.push(row('Table', null, s ? `Not connected · ${s}` : 'Not connected', {off: true, remove: remove(id, 'the table', false)}))
   }
   $('share-who').replaceChildren(...out)
 }
@@ -128,7 +133,7 @@ export let resetLife = DEFAULT_LIFE
 export const paintReset = bindSeg($('reset-life'), () => resetLife, v => { resetLife = v; $('reset-n').textContent = v })
 export function openReset() {
   $('menu-sheet').close()
-  resetLife = me?.start ?? tableGame?.start ?? game?.get()?.start ?? DEFAULT_LIFE
+  resetLife = St.S.game?.start ?? me?.start ?? DEFAULT_LIFE
   $('reset-n').textContent = resetLife
   paintReset()
   $('reset-sheet').showModal()
@@ -136,7 +141,11 @@ export function openReset() {
 $('reset-open').onclick = openReset
 $('menu-reset').onclick = openReset
 $('reset-cancel').onclick = () => $('reset-sheet').close()
-export const paintModeMenu = () => $('mode-menu').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.mode === '1') === !!me?.ledger))
+// The game's mode, or the one I just chose if the server hasn't answered yet; repainted when it
+// answers, while the menu is open
+const ledgerShown = () => St.pending(m => m.type === 'mode').at(-1)?.ledger ?? !!(St.S.game?.ledger ?? me?.ledger)
+export const paintModeMenu = () => $('mode-menu').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.mode === '1') === !!ledgerShown()))
+St.onChange(() => { if ($('menu-sheet').open) paintModeMenu() })
 $('mode-menu').addEventListener('click', e => {
   const b = e.target.closest('button[data-mode]')
   if (!b) return
@@ -147,18 +156,13 @@ $('menu').onclick = () => {
   paintModeMenu()
   // 1v1 is for two players: with more in the game the choice is hidden (unless the game is
   // already in 1v1, so it can still be switched back)
-  const crowd = Object.keys(allPlayers()).length + 1 > 2 && !me?.ledger
+  const crowd = Object.keys(allPlayers()).length + allTableSeats().length + 1 > 2 && !me?.ledger
   $('mode-menu').hidden = $('mode-menu-label').hidden = crowd
   paintPartners()
   $('menu-sheet').showModal()
 }
 $('reset').onclick = () => {
-  const epoch = nextStamp(currentEpoch())
-  const ledger = tableMode ? !!tableGame?.ledger : !!me?.ledger
-  const by = myRollName()
-  setGame({start: resetLife, epoch, ledger, ledgerAt: tableMode ? tableGame?.ledgerAt ?? 0 : me?.ledgerAt ?? 0, by, restore: null, revert: null, prevEpoch: tableMode ? tableGame?.epoch : me?.epoch, prevStart: tableMode ? tableGame?.start : me?.start})
-  if (tableMode) { tableAdopt(epoch, resetLife, ledger, null, tableGame?.ledgerAt ?? 0, by); redraw() }
-  else adoptEpoch(epoch, resetLife, null, by)
+  resetGame(resetLife)
   $('reset-sheet').close()
 }
 $('leave').onclick = leaveGame

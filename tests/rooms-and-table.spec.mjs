@@ -2,7 +2,7 @@ import {test, expect} from '@playwright/test'
 import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
-// skew, phones next to a table, and the table's invite sheet.
+// skew, phones next to a table, and the table's connection page.
 
 const GRACE = 4500 // a little over GAME_GRACE_MS
 // A code no other test (or repeat of this one) is using
@@ -140,7 +140,7 @@ test("a phone next to a table sees its seats: status, message and commander dama
   await join(p, code)
   await expect(t.locator('#seats .seat-name', {hasText: 'Pat'})).toBeVisible()
   await expect(p.locator('#status-dot')).toHaveClass(/live/)
-  await expect(p.locator('#status-text')).toHaveText('')
+  await expect(p.locator('#game .bar')).not.toContainText(/waiting|connection/i)
   await expect(p.locator('#others .empty')).toHaveText(/table display \(Seat/)
   // Pat can record damage from a seat without a phone on his own phone
   const tiles = p.locator('#me-cmdbox .cmd-chip')
@@ -160,6 +160,29 @@ test("a phone next to a table sees its seats: status, message and commander dama
   await expect(myLife(p)).toHaveText('35')
 })
 
+// A table opening another game's link stops without leaving, like a phone: its seats stay in the
+// first game, with their totals, and going back to its link picks up where it was
+test("a table that opens another game's link keeps its seats in the first game", async ({browser}) => {
+  const t = await phone(browser, 'Table', {width: 844, height: 390}), p = await phone(browser, 'Pat'), q = await phone(browser, 'Quin')
+  const codeA = await newTable(t)
+  await join(p, codeA)
+  const tiles = p.locator('#me-cmdbox .cmd-chip')
+  await expect(tiles).toHaveCount(3, {timeout: 8000})
+  const seatsA = await t.locator('#seats .seat').count()
+  const codeB = await host(q)
+  t.once('dialog', d => d.accept())
+  await t.evaluate(code => { location.hash = code }, codeB)
+  await expect(t.locator('#t-code')).toHaveAttribute('data-code', codeB)
+  await wait(p, 2000)
+  await expect(tiles).toHaveCount(3)
+  t.once('dialog', d => d.accept())
+  await t.evaluate(code => { location.hash = code }, codeA)
+  await expect(t.locator('#t-code')).toHaveAttribute('data-code', codeA)
+  await expect(t.locator('#seats .seat-name', {hasText: 'Pat'})).toBeVisible()
+  await expect(t.locator('#seats .seat')).toHaveCount(seatsA)
+  await expect(tiles).toHaveCount(3)
+})
+
 test('a player whose id starts with "L" is a player on the table, not a seat', async ({browser}) => {
   const t = await phone(browser, 'Table', {width: 844, height: 390}), p = await phone(browser, 'Lou')
   const code = await newTable(t)
@@ -170,7 +193,7 @@ test('a player whose id starts with "L" is a player on the table, not a seat', a
   await expect(t.locator('#seats .seat-name', {hasText: 'Lou'})).toBeVisible()
 })
 
-test('the invite sheet lists who is connected, and keeps it current', async ({browser}) => {
+test('the connection page lists who is connected, and keeps it current', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const t = await phone(browser, 'Table', {width: 844, height: 390})
   const code = await host(a)
@@ -194,4 +217,61 @@ test('the invite sheet lists who is connected, and keeps it current', async ({br
   await t.locator('#t-share').click()
   await expect(t.locator('#share-who .who').nth(0)).toHaveText(/This table/)
   await expect(t.locator('#share-who')).toContainText('Ann')
+})
+
+// A table's seats are players too: a 1v1 game a table joins with its seats isn't a duel any more,
+// so the phone shows their cards instead of "Waiting for opponent…"
+test("a 1v1 game that a table joins with its seats shows the seats, not an empty duel", async ({browser}) => {
+  const p = await phone(browser, 'Pat'), t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(p, {mode: '1v1'})
+  await expect(p.locator('#duel')).toBeVisible()
+  await table(t, code)
+  await expect(p.locator('#duel')).toBeHidden({timeout: 8000})
+  await expect(p.locator('#others')).toBeVisible()
+})
+
+// The table phone is shared: one player holding their seat for −5s doesn't stop another tapping
+// their own seat at the same moment
+test('two people can tap or hold their own seats on the table at once', async ({browser}) => {
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  await newTable(t)
+  const holder = t.locator('#seats .seat').nth(2), tapper = t.locator('#seats .seat').nth(3) // bottom row
+  await expect(holder.locator('.seat-life')).toHaveText('40')
+  await expect(tapper.locator('.seat-life')).toHaveText('40')
+  await t.evaluate(async () => {
+    const at = (i, type, pointerId) => {
+      const el = document.querySelectorAll('#seats .seat')[i].querySelector('.seat-life')
+      const r = document.querySelectorAll('#seats .seat')[i].getBoundingClientRect()
+      el.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId, isPrimary: pointerId === 1, clientX: r.left + 8, clientY: r.top + r.height / 2}))
+    }
+    const pause = n => new Promise(r => setTimeout(r, n))
+    at(2, 'pointerdown', 1) // holding seat 3
+    await pause(100)
+    at(3, 'pointerdown', 2) // a quick tap on seat 4 meanwhile
+    await pause(50)
+    at(3, 'pointerup', 2)
+    await pause(900)
+    at(2, 'pointerup', 1)
+  })
+  await expect(tapper.locator('.seat-life')).toHaveText('39')
+  await expect(holder.locator('.seat-life')).not.toHaveText(/^(40|39)$/)
+})
+
+// A table joining a 1v1 game that already has its two players adds no seats of its own: they'd
+// count as more players and end the ledger on both phones
+test('a table joining a 1v1 game of two phones keeps it a 1v1', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Bob')
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(a, {mode: '1v1'})
+  await join(b, code)
+  await expect(a.locator('#duel')).toBeVisible()
+  await expect(b.locator('#duel')).toBeVisible()
+  await table(t, code)
+  await expect(t.locator('#seats .seat-name', {hasText: 'Ann'})).toBeVisible()
+  await expect(t.locator('#seats .seat-name', {hasText: 'Bob'})).toBeVisible()
+  await wait(t, 2000)
+  await expect(t.locator('#seats .seat')).toHaveCount(2)
+  await expect(a.locator('#duel')).toBeVisible()
+  await expect(b.locator('#duel')).toBeVisible()
+  await expect(a.locator('#duel-opp-name')).toHaveText('Bob')
 })

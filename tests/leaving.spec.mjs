@@ -60,3 +60,84 @@ test('a player who leaves and comes back to the same game shows up again', async
   await expect(card(a, 'Ben')).toBeVisible()
   await expect(card(b, 'Ann')).toBeVisible()
 })
+
+// A phone with no network at all (window.__offline only stops the game's own connection): while
+// localStorage 'test:nonet' is set, no connection can be opened
+const noNet = () => {
+  const Real = window.WebSocket
+  window.WebSocket = class extends Real {
+    constructor(...a) { if (localStorage.getItem('test:nonet')) throw new Error('no network (test)'); super(...a) }
+  }
+}
+const setNoNet = (page, on) => page.evaluate(on => { if (on) localStorage.setItem('test:nonet', '1'); else localStorage.removeItem('test:nonet') }, on)
+const goodbyes = page => page.evaluate(() => JSON.parse(localStorage.getItem('biorhythm:goodbyes')) ?? [])
+const online = page => page.evaluate(() => dispatchEvent(new Event('online')))
+
+test('leaving with no connection says goodbye once the network is back', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben', {init: noNet})
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await setNoNet(b, true)
+  await b.evaluate(() => { window.__offline = true })
+  await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
+  await leave(b)
+  expect((await goodbyes(b)).map(e => e.code)).toEqual([code])
+  await wait(a, 3000)
+  await expect(card(a, 'Ben')).toBeVisible() // nobody has heard yet
+  await setNoNet(b, false)
+  await online(b)
+  await expect(card(a, 'Ben')).toHaveCount(0, {timeout: 6000})
+  await expect.poll(() => goodbyes(b)).toEqual([])
+})
+
+test('a table that exits with no connection takes its seats out once the network is back', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), t = await phone(browser, 'Table', {width: 844, height: 390, init: noNet})
+  const code = await host(a)
+  await table(t, code)
+  await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeVisible()
+  await setNoNet(t, true)
+  await t.evaluate(() => { window.__offline = true })
+  await wait(a, 3000)
+  await t.locator('#t-exit').click()
+  await expect(t.locator('#lobby')).toBeVisible()
+  await wait(a, 2000)
+  await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeVisible()
+  await setNoNet(t, false)
+  await online(t)
+  await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeHidden({timeout: 6000})
+  await expect.poll(() => goodbyes(t)).toEqual([])
+})
+
+test('a goodbye still waiting is never sent once the phone is back in that game', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben', {init: noNet})
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await setNoNet(b, true)
+  await b.evaluate(() => { window.__offline = true })
+  await leave(b)
+  expect(await goodbyes(b)).toHaveLength(1)
+  await setNoNet(b, false)
+  await join(b, code)
+  expect(await goodbyes(b)).toEqual([])
+  await online(b)
+  await wait(a, 8000) // past the next try, had it been kept
+  await expect(card(a, 'Ben')).toBeVisible()
+  await expect(card(a, 'Ben')).not.toHaveClass(/offline/)
+})
+
+test('removed by another player: every sheet that was open closes', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await b.locator('#hist-open').click()
+  await expect(b.locator('#hist-sheet')).toBeVisible()
+  await a.locator('#share').click()
+  a.once('dialog', d => d.accept())
+  await a.locator('#share-who').getByRole('button', {name: 'Remove Ben'}).click()
+  await expect(b.locator('#lobby')).toBeVisible()
+  await expect(b.locator('#code-error')).toContainText('removed')
+  expect(await b.evaluate(() => document.querySelectorAll('dialog[open]').length)).toBe(0)
+})

@@ -1,15 +1,12 @@
 // The connection to the sync server (server/room-core.js): one WebSocket per phone, to the
-// Cloudflare Worker in real games and to the local demo server in tests and local runs. It
-// gives the app the room interface it has always used (shared states, each player's own states,
-// actions and requests, who is here), so the rest of the app doesn't know how it's connected.
-//
-// Shared states are stamped by the server, so the phone's clock doesn't decide which write wins.
-// A player's own states last while they're connected; when they drop off, the room says they
-// left and their states are reported removed (the app keeps its own memory of sleeping players).
+// Cloudflare Worker in real games and to the local demo server in tests and local runs. The
+// server keeps the game; this only carries messages both ways, keeps the connection alive, and
+// knows which other phones are connected right now (presence). See app/store.js for the game.
 //
 // Tests (?testroom): ?uid= picks this phone's id, ?lat=N delays everything it sends by N–2N ms
-// (in order per kind), window.__offline = true makes it act like a sleeping phone (it drops its
-// connection and hears nothing), and window.__dropReplies = n drops the next n replies it owes.
+// (in order per kind), ?pv= plays an older phone, window.__offline = true makes it act like a
+// sleeping phone (it drops its connection and hears nothing), and window.__dropReplies = n
+// ignores the server's answers to its next n messages of changes (as if they were lost).
 
 const B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 // The same id the server works out from the secret (see uidOf in server/room-core.js)
@@ -32,31 +29,32 @@ function mySecret() {
   return s
 }
 
-// The message format this code speaks (see MIN_PV in server/room-core.js). Bump it when the
-// messages, or a game state's shape, change in a way older code can't handle.
-export const PROTOCOL_VERSION = 1
-const DEFAULT_MAX_BYTES = 16 * 1024
-const safe = (fn, v) => { try { return !!fn(v) } catch { return false } }
-const tooBig = (v, max) => new TextEncoder().encode(JSON.stringify(v)).length > max
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// The message format this code speaks (see MIN_PV and PROTOCOL in server/room-core.js)
+export const PROTOCOL_VERSION = 2
 
-// url: the server's address (ws://… or wss://…), without the room
-// code: the game code. create: this phone is starting the game (only creating makes a room).
-// resume: this phone has a saved game for this code: if the server has deleted it (a day after
-// its last use), it is made again rather than refused, so the game comes back for its players.
+// url: the server's address (ws://… or wss://…), without the room. code: the game code.
+// create: this phone is starting the game (only creating makes a room).
+// resume: this phone has this game saved: if the server has deleted it (a day after its last
+// use), it comes back from this phone's copy rather than being refused.
+// hello(): what goes in every hello: {as: 'phone'|'table', profile, start?, ledger?, seed?}
+// onMessage(m): everything the room sends about the game (welcome, reload, upd, saved)
+// onDown(): the connection dropped (nothing more goes until the next one's welcome)
+// onRoomError(kind, info): 'nogame', 'taken', 'outdated', 'kicked', 'full', 'serverold' or
+//   'limited' (info {retryMs, why: 'guesses' | 'creates'})
 // speed: tests run timers this many times faster. test: the test hooks above.
-// onRoomError(kind, info): 'nogame' (nobody created this code), 'taken' (the code is in use),
-// 'outdated' (this phone's code is too old for the server: refresh), 'kicked' (another player
-// took this one out of the game; it can join again) or 'limited' (too many wrong codes or new
-// games from this network; info is {retryMs, why: 'guesses' | 'creates'})
-export function joinServerRoom({url, code, create = false, resume = false, speed = 1, test = false, onRoomError}) {
+// uid: the local demo's windows each play a fixed seat (the local server accepts it)
+// The id a test page (or a demo window, uid) plays instead of the one from its secret
+function testIdOf(test, uid) {
+  if (uid || !test) return uid
+  const q = new URLSearchParams(location.search)
+  const id = q.get('uid') || localStorage.getItem('testroom:uid') || Math.random().toString(36).slice(2, 10)
+  localStorage.setItem('testroom:uid', id)
+  return id
+}
+export function joinServerRoom({url, code, create = false, resume = false, hello = () => ({}), onMessage, onRoomError, onDown, speed = 1, test = false, uid = null}) {
   const q = new URLSearchParams(location.search)
   const secret = mySecret()
-  let testUid = null
-  if (test) {
-    testUid = q.get('uid') || localStorage.getItem('testroom:uid') || Math.random().toString(36).slice(2, 10)
-    localStorage.setItem('testroom:uid', testUid)
-  }
+  const testUid = testIdOf(test, uid)
   const selfP = testUid ? Promise.resolve(testUid) : uidOf(secret)
   let self = testUid
   selfP.then(id => { self = id })
@@ -64,26 +62,29 @@ export function joinServerRoom({url, code, create = false, resume = false, speed
   const PING_MS = 20000 / speed, DEAD_MS = PING_MS * 2.5
   const BACKOFF = [1000, 2000, 5000, 10000].map(n => n / speed)
   const peers = new Set()
-  const joinCbs = [], leaveCbs = [], errorCbs = []
-  const states = {}, userStates = {}, actions = {}
-  const waiting = new Map() // request id -> resolve
+  const joinCbs = [], leaveCbs = []
   let ws = null, open = false, closed = false, creating = create, resuming = resume && !create
   let welcomed = false // the server has said the game exists (at least once)
+  // This connection has had its welcome: only then does anything of the game go on it (sent
+  // before, a change made after a reset of mine the server hasn't had yet would be refused)
+  let live = false
+  let leaving = null // {id, done}: my leave, until the server answers it
   let tries = 0, retryTimer = null, lastHeard = 0, offline = false, lostTimer = null
   const LOST_MS = 2000 / speed, WAKE_MS = 4000 / speed
   let wakeTimer = null
+  let replaced = false // the last connection was taken over by another tab (4000): wait to be looked at
+  let up = false, downAt = Date.now() // in the game now, or since when not (for "No connection")
 
   // ?lat=N: each message goes out N–2N ms later, in order per kind (like the real network,
   // where different kinds can overtake each other)
   const lat = test ? (+q.get('lat') || 0) / speed : 0
   const lanes = {}
-  const rawSend = m => { if (open && !offline) ws.send(JSON.stringify(m)) }
+  const rawSend = m => { if (open && live && !offline) { ws.send(JSON.stringify(m)); return true } return false }
   const post = m => {
-    if (closed || offline) return Promise.resolve()
-    if (!lat) { rawSend(m); return Promise.resolve() }
-    const lane = m.type + ':' + (m.name ?? '')
-    lanes[lane] = (lanes[lane] ?? Promise.resolve()).then(() => new Promise(r => setTimeout(r, lat + Math.random() * lat))).then(() => rawSend(m))
-    return lanes[lane]
+    if (closed || offline || !open || !live) return false
+    if (!lat) return rawSend(m)
+    lanes[m.type] = (lanes[m.type] ?? Promise.resolve()).then(() => new Promise(r => setTimeout(r, lat + Math.random() * lat))).then(() => rawSend(m))
+    return true
   }
 
   function connect() {
@@ -97,7 +98,9 @@ export function joinServerRoom({url, code, create = false, resume = false, speed
       open = true
       lastHeard = Date.now()
       const pv = test && q.get('pv') !== null ? +q.get('pv') : PROTOCOL_VERSION // tests: ?pv= plays an older phone
-      sock.send(JSON.stringify({type: 'hello', pv, secret, create: creating, ...(resuming ? {resume: true} : {}), ...(testUid ? {uid: testUid} : {})}))
+      const extra = hello() ?? {}
+      if (!resuming) delete extra.seed
+      sock.send(JSON.stringify({type: 'hello', pv, secret, ...extra, ...(creating ? {create: true} : {}), ...(resuming ? {resume: true} : {}), ...(testUid ? {uid: testUid} : {})}))
     }
     sock.onmessage = e => {
       if (ws !== sock || offline) return
@@ -111,13 +114,15 @@ export function joinServerRoom({url, code, create = false, resume = false, speed
       if (ws !== sock) return
       ws = null; open = false
       lost()
+      if (leaving) { leaving.done(false); return }
       // Refused before getting in, without saying why (a server older than the 'limited'
       // message): retrying every few seconds would only be refused again, so stop and say so
       if (e?.code === 4429 && !welcomed && !closed) return refuse('limited', {retryMs: 60000, why: creating || resuming ? 'creates' : 'guesses'})
       // 4000: this browser joined the same game again (another tab, or the installed app). That
       // one has the connection now. Taking it back would cut that one off, and the two would
       // swap for ever, so this one waits until it's the one being looked at (see wake).
-      if (!closed && !offline && e?.code !== 4000) retry()
+      replaced = e?.code === 4000
+      if (!closed && !offline && !replaced) retry()
     }
     sock.onerror = () => {}
   }
@@ -126,15 +131,20 @@ export function joinServerRoom({url, code, create = false, resume = false, speed
     retryTimer = setTimeout(connect, BACKOFF[Math.min(tries++, BACKOFF.length - 1)])
   }
   function drop() { const s = ws; ws = null; open = false; try { s?.close() } catch {} lost() }
-  // Cut off for more than a moment: as far as this phone knows, the others have gone (they'll
-  // be back in the snapshot when it reconnects). A short blip changes nothing.
+  // Cut off for more than a moment: as far as this phone knows, the others' phones have gone
+  // (they're back in the snapshot when it reconnects). A short blip changes nothing.
   function lost() {
+    if (live) { live = false; onDown?.() }
+    if (up) { up = false; downAt = Date.now() }
     if (lostTimer || closed) return
     lostTimer = setTimeout(() => { lostTimer = null; if (!open) for (const id of [...peers]) removePeer(id) }, LOST_MS)
   }
   // Come back at once when the network or the screen does
   const wake = () => {
     if (closed || offline) return
+    // Replaced by another tab: only being looked at takes the game back, not the network
+    // returning ('online' fires in every tab, and this one connecting would cut off the one in use)
+    if (!ws && replaced && document.visibilityState !== 'visible') return
     if (!ws) { tries = 0; connect(); return }
     if (!open) return
     // A phone back from sleep can hold a connection that died without a word: ask, and if no
@@ -162,174 +172,119 @@ export function joinServerRoom({url, code, create = false, resume = false, speed
   }, test ? Math.min(PING_MS, 100) : PING_MS)
 
   function receive(m) {
-    if (m.type === 'welcome') return welcome(m)
-    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'kicked') return refuse(m.type)
+    // Leaving: only the answer to my leave matters now (the game on this phone is closed)
+    if (leaving) { if (m.ack?.some?.(a => a?.id === leaving.id && a.ok)) leaving.done(true); return }
+    if (m.type === 'welcome') {
+      // A server from before the game server (its deploy was skipped): nothing here would work.
+      // A newer one that still welcomes this phone speaks its format too (it's deployed first)
+      if (!(m.v >= PROTOCOL_VERSION)) return refuse('serverold')
+      tries = 0
+      clearTimeout(lostTimer); lostTimer = null
+      creating = false // the room exists now; a reconnect joins it,
+      resuming = true // or brings it back if the server deleted it while this phone was away
+      welcomed = true
+      live = true
+      up = true
+      self = m.self
+      const online = new Set(m.online)
+      for (const id of [...peers]) if (!online.has(id)) removePeer(id)
+      onMessage?.(m)
+      for (const id of online) addPeer(id)
+      return
+    }
+    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'kicked' || m.type === 'full') return refuse(m.type)
     if (m.type === 'limited') return refuse('limited', {retryMs: Number(m.retryMs) || 60000, why: m.why === 'creates' ? 'creates' : 'guesses'})
-    if (m.type === 'state') states[m.name]?._recv(m)
-    else if (m.type === 'ustate') userStates[m.name]?._recv(m.from, m.v)
-    else if (m.type === 'join') addPeer(m.userId)
-    else if (m.type === 'left') removePeer(m.userId)
-    else if (m.type === 'action') actions[m.name]?._msg(m.data, m.from)
-    else if (m.type === 'req') actions[m.name]?._req(m)
-    else if (m.type === 'res') waiting.get(m.rid)?.(m.value)
+    if (m.type === 'join') return addPeer(m.userId)
+    if (m.type === 'left') return removePeer(m.userId)
+    if (m.ack && test && window.__dropReplies > 0) { window.__dropReplies--; const {ack, ...rest} = m; m = rest } // a lost answer
+    onMessage?.(m)
   }
   // The server won't have this phone in the game: stop for good (no retries) and say why
   function refuse(kind, info) {
     closed = true; drop()
     onRoomError?.(kind, info)
-    errorCbs.forEach(cb => cb(new Error(kind)))
   }
   function addPeer(id) {
     if (peers.has(id) || id === self) return
     peers.add(id)
-    joinCbs.forEach(cb => cb({userId: id, peerId: id}))
+    joinCbs.forEach(cb => cb(id))
   }
   function removePeer(id) {
     if (!peers.has(id)) return
     peers.delete(id)
-    leaveCbs.forEach(cb => cb({userId: id, peerId: id}))
-    for (const us of Object.values(userStates)) us._evict(id)
-  }
-  // A full snapshot, on every (re)connect: catch up with everything missed
-  function welcome(m) {
-    tries = 0
-    clearTimeout(lostTimer); lostTimer = null
-    creating = false // the room exists now; a reconnect joins it,
-    resuming = true // or makes it again if the server deleted it while this phone was away
-    welcomed = true
-    self = m.self
-    const online = new Set(m.online)
-    for (const id of [...peers]) if (!online.has(id)) removePeer(id)
-    for (const [name, st] of Object.entries(states)) st._snapshot(m.states?.[name])
-    for (const [name, us] of Object.entries(userStates)) us._snapshot(m.ustates?.[name] ?? {}, online)
-    for (const id of online) addPeer(id)
-    // What I've published, again: the room forgot it when I dropped off
-    for (const [name, us] of Object.entries(userStates)) if (us._hasOwn) post({type: 'ustate', name, v: us._own})
+    leaveCbs.forEach(cb => cb(id))
   }
 
-  const room = {
-    makeState(name, init, {maxBytes = DEFAULT_MAX_BYTES, validate} = {}) {
-      const cbs = []
-      let seq = 0
-      const st = {
-        _v: init, _at: 0, _pending: 0, // _pending: the seq of my write the server hasn't confirmed
-        get: () => st._v,
-        set: async v => {
-          if (tooBig(v, maxBytes)) throw new Error(`state ${name} over ${maxBytes} bytes`)
-          if (validate && !validate(v)) throw new Error(`state validation failed for "${name}"`)
-          st._v = v
-          st._pending = ++seq
-          post({type: 'state', name, v, seq})
-        },
-        onChange: cb => cbs.push(cb),
-        _recv: m => {
-          if (m.by === self) {
-            // My write landed: it's the newest the server had at that moment
-            if (m.seq === st._pending) { st._pending = 0; st._at = m.at }
-            return
-          }
-          // While a write of mine is on its way, older writes from others don't replace it
-          if (st._pending || m.at < st._at || (validate && !safe(validate, m.v))) return
-          st._at = m.at
-          if (same(st._v, m.v)) return
-          st._v = m.v
-          cbs.forEach(cb => cb(m.v))
-        },
-        _snapshot: s => {
-          // A write the server never confirmed (I was cut off): send it again
-          if (st._pending) { st._pending = ++seq; post({type: 'state', name, v: st._v, seq}); return }
-          if (!s || s.at < st._at || (validate && !safe(validate, s.v))) return
-          st._at = s.at
-          if (same(st._v, s.v)) return
-          st._v = s.v
-          cbs.forEach(cb => cb(s.v))
-        },
-      }
-      states[name] = st
-      return st
-    },
-    makeUserState(name, init, {maxBytes = DEFAULT_MAX_BYTES, validate} = {}) {
-      const vals = {}, cbs = []
-      const us = {
-        _own: init, _hasOwn: false,
-        get: id => id in vals ? vals[id] : init,
-        has: id => id in vals,
-        getAll: () => ({...vals}),
-        set: async v => {
-          if (tooBig(v, maxBytes)) throw new Error(`user state ${name} over ${maxBytes} bytes`)
-          if (validate && !validate(v)) throw new Error(`state validation failed for "${name}"`)
-          const id = self ?? await selfP
-          const prev = vals[id]
-          vals[id] = v; us._own = v; us._hasOwn = true
-          cbs.forEach(cb => cb(v, {self: true, userId: id, prev}))
-          post({type: 'ustate', name, v})
-        },
-        onChange: cb => cbs.push(cb),
-        _recv: (id, v) => {
-          if (id === self || tooBig(v, maxBytes) || (validate && !safe(validate, v))) return
-          const prev = vals[id]
-          if (id in vals && same(prev, v)) return
-          vals[id] = v
-          cbs.forEach(cb => cb(v, {self: false, userId: id, prev}))
-        },
-        _evict: id => {
-          if (!(id in vals) || id === self) return
-          const prev = vals[id]
-          delete vals[id]
-          cbs.forEach(cb => cb(undefined, {self: false, userId: id, prev, removed: true}))
-        },
-        _snapshot: (byId, online) => {
-          for (const id of Object.keys(vals)) if (id !== self && !(id in byId)) us._evict(id)
-          for (const [id, v] of Object.entries(byId)) if (online.has(id)) us._recv(id, v)
-        },
-      }
-      userStates[name] = us
-      return us
-    },
-    makeAction(name) {
-      let onMsg = null, onReq = null
-      const act = {
-        send: async data => { await post({type: 'action', name, data}) },
-        onMessage: cb => { onMsg = cb },
-        onRequest: cb => { onReq = cb },
-        request: (data, {target, timeoutMs = 3000} = {}) => new Promise((resolve, reject) => {
-          const rid = Math.random().toString(36).slice(2)
-          const timer = setTimeout(() => { waiting.delete(rid); reject(new Error('timeout')) }, timeoutMs)
-          waiting.set(rid, v => { clearTimeout(timer); waiting.delete(rid); resolve(v) })
-          post({type: 'req', name, rid, to: String(target), data})
-        }),
-        _msg: (data, from) => onMsg?.(data, {userId: from, peerId: from}),
-        _req: async m => {
-          let value
-          try { value = await onReq?.(m.data, {userId: m.from, peerId: m.from}) } catch {}
-          if (test && window.__dropReplies > 0) { window.__dropReplies--; return } // a lost reply
-          post({type: 'res', rid: m.rid, to: m.from, value})
-        },
-      }
-      actions[name] = act
-      return act
-    },
+  function close() {
+    closed = true
+    clearInterval(beat); clearTimeout(retryTimer); clearTimeout(wakeTimer)
+    window.removeEventListener('online', wake)
+    document.removeEventListener('visibilitychange', onVisible)
+    drop()
+  }
+
+  connect()
+  return {
+    // Send a message about the game. False if it couldn't go now (not connected).
+    send: m => post(m),
     getPeers: () => Object.fromEntries([...peers].map(id => [id, {userId: id}])),
-    getSelf: () => test ? new Promise(r => setTimeout(() => selfP.then(id => r({userId: id})), 300 / speed)) : selfP.then(id => ({userId: id})),
+    isOnline: id => peers.has(id),
+    getSelf: () => selfP.then(id => ({userId: id})),
+    selfId: () => self,
+    // The id a test page or demo window plays (null on a real phone: its id comes from its secret)
+    testId: () => testUid,
     onUserJoin: cb => joinCbs.push(cb),
     onUserLeave: cb => leaveCbs.push(cb),
-    onError: cb => errorCbs.push(cb),
-    // Take another player out of the game: the server closes their connection (they can join again)
-    kick: id => { post({type: 'kick', to: String(id)}) },
     // An open connection to the server (for "No connection")
-    isConnected: () => open && !offline,
+    isConnected: () => open && !offline && welcomed,
+    // How long it has been without a connection (0 while connected)
+    downFor: () => open && !offline && up ? 0 : Date.now() - downAt,
     // The server has said the game exists, so its code can be shared (a new game isn't made
     // until the server has agreed to it)
     isReady: () => welcomed,
-    leave: async () => {
-      if (open) { try { ws.send(JSON.stringify({type: 'leave'})) } catch {} }
-      closed = true
+    // Leave the game on purpose: the server takes this phone out of it (a table, its seats too).
+    // Resolves true once the server has answered, false if it couldn't be sent or no answer came
+    // in time (then the caller says goodbye later, see goodbye below). Nothing else is heard or
+    // sent meanwhile, and the connection never comes back.
+    // ops: my changes the server may not have yet, carried out just before I leave
+    leave: (ops = []) => new Promise(resolve => {
       clearInterval(beat); clearTimeout(retryTimer); clearTimeout(wakeTimer)
       window.removeEventListener('online', wake)
       document.removeEventListener('visibilitychange', onVisible)
-      drop()
-    },
+      if (!open || !live || offline || closed) { close(); resolve(false); return }
+      closed = true
+      const id = 'leave-' + Date.now().toString(36)
+      const timer = setTimeout(() => leaving?.done(false), 3000 / speed)
+      leaving = {id, done: ok => { clearTimeout(timer); leaving = null; close(); resolve(ok) }}
+      try { ws.send(JSON.stringify({type: 'leave', id, ...(ops.length ? {ops} : {})})) } catch { leaving.done(false) }
+    }),
+    // Stop connecting, and stay in the game (another game was opened, or this one refused us)
+    close: () => close(),
   }
-  connect()
-  return room
+}
+
+// A goodbye: this phone left a game while it couldn't tell the server (no connection, or no
+// answer in time). A connection just to say so: the server takes this player out of the game if
+// it's still in it (a table, its seats too) and answers 'bye', game or no game; it never lets
+// this connection into the game. Resolves 'bye', 'limited' (try later) or null (no answer).
+// close() stops it (the game was opened again: it mustn't take this phone out now).
+export function goodbye({url, code, test = false, uid = null, ops = [], timeoutMs = 10000}) {
+  const testUid = testIdOf(test, uid)
+  let sock = null, done
+  const result = new Promise(r => { done = r })
+  const finish = v => { if (!done) return; const d = done; done = null; clearTimeout(timer); try { sock?.close() } catch {} d(v) }
+  const timer = setTimeout(() => finish(null), timeoutMs)
+  try { sock = new WebSocket(`${url}/room/${code}`) } catch { finish(null) }
+  if (sock) {
+    sock.onopen = () => { if (done) sock.send(JSON.stringify({type: 'hello', pv: PROTOCOL_VERSION, secret: mySecret(), bye: true, ...(ops.length ? {ops} : {}), ...(testUid ? {uid: testUid} : {})})) }
+    sock.onmessage = e => {
+      let m
+      try { m = JSON.parse(e.data) } catch { return }
+      if (m?.type === 'bye') finish('bye')
+      else if (m?.type === 'limited') finish('limited')
+    }
+    sock.onclose = () => finish(null)
+    sock.onerror = () => {}
+  }
+  return {result, close: () => finish(null)}
 }

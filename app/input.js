@@ -20,34 +20,46 @@ export const tileTap = (box, angle, apply) => bindHold(box, e => {
   const tax = tile.id.match(/tax(\d)$/)
   return () => apply(tax ? {kind: 'tax', i: +tax[1], d: 2 * sign} : {kind: 'poison', d: sign})
 })
-export function bindHold(el, pick) {
-  let holdTimer = null
-  let repeatTimer = null
-  let held = false
-  let apply = null
-  let pid = null // the finger that started this hold; other fingers don't end it
-  const stop = () => { clearTimeout(holdTimer); clearInterval(repeatTimer); holdTimer = repeatTimer = null }
+// Tap for 1, hold for HOLD_STEP repeated. One finger at a time, unless multi: then each finger
+// holds on its own (the table phone, where several people tap their own seats at once).
+export function bindHold(el, pick, {multi = false} = {}) {
+  const holds = new Map() // finger (pointerId, null if unknown) -> {apply, held, holdTimer, repeatTimer}
+  const stop = h => { clearTimeout(h.holdTimer); clearInterval(h.repeatTimer) }
+  // The hold a finger's up or cancel ends: its own, or any if either side doesn't say which finger
+  const find = e => {
+    const k = e.pointerId ?? null
+    if (holds.has(k)) return k
+    if (k == null && holds.size) return holds.keys().next().value
+    return holds.has(null) ? null : undefined
+  }
   el.addEventListener('pointerdown', e => {
-    if (apply) return // already holding with another finger
-    apply = pick(e)
+    if (holds.size && !multi) return // already holding with another finger
+    const apply = pick(e)
     if (!apply) return
-    pid = e.pointerId
+    const k = e.pointerId ?? null
+    if (holds.has(k)) stop(holds.get(k))
     e.preventDefault()
-    held = false
-    stop()
-    holdTimer = setTimeout(() => {
-      held = true
+    const h = {apply, held: false, repeatTimer: null}
+    h.holdTimer = setTimeout(() => {
+      h.held = true
       apply(HOLD_STEP)
-      repeatTimer = setInterval(() => apply(HOLD_STEP), HOLD_REPEAT_MS)
+      h.repeatTimer = setInterval(() => apply(HOLD_STEP), HOLD_REPEAT_MS)
     }, HOLD_MS)
+    holds.set(k, h)
   })
   window.addEventListener('pointerup', e => {
-    if (!apply || (pid != null && e.pointerId != null && e.pointerId !== pid)) return
-    const wasHeld = held
-    stop()
-    if (!wasHeld) apply(1)
-    apply = null
+    const k = find(e)
+    if (k === undefined) return
+    const h = holds.get(k)
+    holds.delete(k)
+    stop(h)
+    if (!h.held) h.apply(1)
   })
-  window.addEventListener('pointercancel', e => { if (pid != null && e.pointerId !== pid) return; stop(); apply = null })
+  window.addEventListener('pointercancel', e => {
+    const k = find(e)
+    if (k === undefined) return
+    stop(holds.get(k))
+    holds.delete(k)
+  })
   el.addEventListener('contextmenu', e => e.preventDefault())
 }

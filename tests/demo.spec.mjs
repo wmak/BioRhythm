@@ -1,20 +1,22 @@
 import {test, expect} from '@playwright/test'
-import {card, tapHalf, track} from './helpers.mjs'
+import {card, host, phone, tapHalf, track} from './helpers.mjs'
 
-// The demo's simulated players use the game's own rules (rules.js), so they behave like real phones
+// The demo's simulated players use the game's own rules (server/rules.js), so they behave like real phones
 
 async function demo(browser) {
   const context = await track(await browser.newContext({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'}))
   const page = await context.newPage()
   page.on('pageerror', err => { throw err })
-  // A fixed clock: the scripted demo game stands still, so only our own taps change anything
-  await page.clock.setFixedTime(new Date('2026-01-01T12:03:00Z'))
-  await page.goto('/?demo&humans=1&ns=demotest')
+  // A demo game of its own (DMT…), whose simulated players sit still: only our own taps change anything
+  await page.goto(`/?demo&humans=1&ns=demotest&room=DMT${room()}`)
   await expect(card(page, 'Mira')).toBeVisible()
   await page.locator('#dealt-toggle').click()
   return page
 }
 const life = async (page, name) => Number(await card(page, name).locator('.l').textContent())
+// A different demo game for each test (DMT + 3 random letters): two tests in one game would play
+// the same seat, and the newer would take its connection
+const room = () => Array.from({length: 3}, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('')
 
 test('demo: removing commander damage from a simulated player at 0 gives no life', async ({browser}) => {
   const page = await demo(browser)
@@ -54,10 +56,23 @@ for (const [w, h] of [[390, 660], [360, 640]]) {
     const context = await track(await browser.newContext({viewport: {width: w, height: h}, reducedMotion: 'reduce'}))
     const page = await context.newPage()
     page.on('pageerror', err => { throw err })
-    await page.goto(`/?demo&seat=1&ns=fit${w}`)
+    await page.goto(`/?demo&seat=1&ns=fit${w}&room=DMT${room()}`)
     await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
     await page.evaluate(() => document.body.classList.add('poison-on')) // poison in play: its full tile
     const box = await page.locator('#me-extra').evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
     expect(box.scroll).toBeLessThanOrEqual(box.client)
+  })
+}
+
+// The menu at its tallest (alone in a game, so the game mode row shows too) fits without a
+// scroll bar on a shorter phone, such as one in a browser under its address bar
+for (const [w, h] of [[390, 740], [360, 640]]) {
+  test(`at ${w}x${h} the menu doesn't scroll`, async ({browser}) => {
+    const page = await phone(browser, 'Ann', {width: w, height: h})
+    await host(page)
+    await page.locator('#menu').click()
+    await expect(page.locator('#mode-menu')).toBeVisible()
+    const sheet = await page.locator('#menu-sheet').evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
+    expect(sheet.scroll).toBeLessThanOrEqual(sheet.client)
   })
 }

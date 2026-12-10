@@ -81,7 +81,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .card h2 { margin: 0; font-size: 18px; }
 .hint { color: var(--muted); font-size: 14px; margin: 0; text-align: center; }
 #share-url { word-break: break-all; }
-/* Who's connected, at the bottom of the invite sheet */
+/* Who's connected, at the bottom of the connection page */
 .share-who { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .share-who-h { color: var(--muted); font-size: 13px; }
 .share-who-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -367,7 +367,6 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .seat-life.dead { color: var(--danger); }
 .seat-cmd { font-size: calc(var(--fit, 160px) * .075); color: var(--muted); text-shadow: 0 1px 3px #000; text-align: center; max-width: 92%; }
 .seat-cmd.lethal { color: var(--danger); font-weight: 800; }
-.seat-away { font-size: 12px; color: var(--muted); }
 .seat .other-art { position: absolute; inset: 0; display: flex; opacity: 1; }
 .seat-empty { color: var(--muted); font-size: 14px; }
 .seat-rot {
@@ -858,7 +857,6 @@ body.poison-on .poison-start { display: none; }
 .cmd-chip.has-art { background-size: cover !important; background-position: center !important; }
 .cmd-chip.has-art .cmd-chip-val, .cmd-chip.has-art .cmd-chip-lbl, .cmd-chip.has-art .cmd-chip-h { text-shadow: 0 1px 3px #000, 0 0 12px #000; color: var(--text); }
 .cmd-chip.has-art .cmd-chip-h { color: rgba(255,255,255,.7); }
-#game .bar .status-text:empty { display: none; }
 #game .bar .chip { flex: 0 1 auto; min-width: 0; }
 
 /* ---------- Mobile polish ---------- */
@@ -877,6 +875,15 @@ body.poison-on .poison-start { display: none; }
 .sheet { width: 100%; overflow-x: hidden; }
 .sheet > * { flex-shrink: 0; }
 .sheet .hist-list { flex: 1 1 0; min-height: 120px; }
+/* The menu fits without scrolling on a shorter phone (one in a browser, under its address bar):
+   tighter rows from 760px down to about 640px tall, with every button still 44px or more */
+@media (max-height: 760px) {
+  #menu-sheet { gap: 8px; }
+  #menu-sheet > h2:first-of-type { margin-bottom: 2px; }
+  #menu-sheet .sheet-label { margin-top: 4px; }
+  #menu-sheet .seg button { min-height: 44px; }
+  #menu-sheet button.big { padding: 7px 0; font-size: 22px; }
+}
 /* The hidden native colour picker took a full row's width and pushed the sheet sideways */
 input.colour-input { width: 1px !important; height: 1px !important; min-height: 0; top: 0; left: 0; }
 
@@ -943,10 +950,6 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .card-body.collapsed { display: none; }
 
 /* ---------- This phone's clock is far off ---------- */
-.clock-warn { display: flex; gap: 10px; align-items: center; margin: 6px 12px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--btn-radius, 8px); background: #000; color: var(--text); font-size: 14px; line-height: 1.3; flex: none; }
-.clock-warn[hidden] { display: none; }
-.clock-warn > span { flex: 1; }
-.clock-warn-x { flex: none; width: 36px; min-height: 36px; padding: 0; background: #000; border: 1px solid var(--line); }
 /* Player header: the room code keeps the width it needs; the four buttons share the rest evenly */
 #game .bar > button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; }
 /* No button narrower than its word or icon: they grow to share spare room, never squeeze */
@@ -959,7 +962,6 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   #game .bar .text-btn { padding: 4px 6px; }
 }
 #game .bar .chip { flex: 0 0 auto; }
-#game .bar .status-text { flex: 0 1 auto; }
 /* The counters card opens upward, so its header stays at the bottom, under the finger that tapped it */
 .me-extra .extra-toggle { order: 1; position: sticky; bottom: 0; background: #000; z-index: 1; }
 .me-extra.collapsed { padding-bottom: 8px; } /* same as open, so the header does not shift */
@@ -971,20 +973,17 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 
 /* ---------- No connection (offline, or the sync server can't be reached) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
-/* Spinners round the status dot: green while changes are on their way to a phone that's here,
-   yellow while catching up (see catchingUp in sync.js). Drawn outside the layout, so nothing in
-   the header moves when they come and go. */
+/* Spinners round the status dot: green while my changes are on their way to the server, grey
+   while waiting. Drawn outside the layout, so nothing in the header moves when they come and go. */
 .dot { position: relative; flex: none; }
-.dot.sending::after, .dot.catching::after {
+.dot.sending::after {
   content: ''; position: absolute; inset: -3px; border-radius: 50%;
   border: 2px solid currentColor; border-right-color: transparent; border-bottom-color: transparent;
   color: var(--pos, #4ade80); animation: dot-spin .8s linear infinite;
 }
-.dot.catching::after { color: #ffd479; }
 .dot.waiting::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--muted); border-right-color: transparent; border-bottom-color: transparent; animation: dot-spin 1.6s linear infinite; }
 @keyframes dot-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .dot.sending::after, .dot.catching::after, .dot.waiting::after { animation: none; border-color: currentColor; opacity: .6; } .dot.waiting::after { border-color: var(--muted); } }
-.status-text.down { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .dot.sending::after, .dot.waiting::after { animation: none; border-color: currentColor; opacity: .6; } .dot.waiting::after { border-color: var(--muted); } }
 
 /* ---------- Home page: crash reports blocked (small, out of the way) ---------- */
 .obs-note { font-size: 12px; margin-top: 4px; opacity: .8; }
@@ -1050,11 +1049,6 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* The counters card's header stays above the counters scrolling under it */
 .me-extra .extra-toggle { z-index: 3; }
 
-/* Catching up after opening or waking: other players' numbers may be behind, so they're dimmed
-   and taps on them wait (see catchingUp in sync.js). A held tap makes the dot pulse yellow. */
-.catching-up .others .other, .catching-up #seats .seat:not(.own-seat):not(.empty), .catching-up #duel-opp, .catching-up #dealt-grid { opacity: .55; transition: opacity .2s; }
-.dot.held { background: #ffd479; animation: held-pulse .35s; }
-@keyframes held-pulse { 50% { transform: scale(1.6) } }
 
 /* "No such game": shown on the home page under the code */
 .code-error { margin: 0; text-align: center; color: var(--danger); font-size: 14px; }
@@ -1065,7 +1059,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   padding: 10px 16px; border-radius: 999px; border: 1.5px solid #ffd479; background: #1a1608; color: #ffd479; font-weight: 600; }
 .update-banner[hidden] { display: none; }
 
-/* Invite sheet before the server has made the game: no QR code or code to share yet */
+/* Connection page before the server has made the game: no QR code or code to share yet */
 #share-sheet.starting .qr { display: none; }
 #share-sheet.starting .big-code { font-size: 24px; letter-spacing: normal; color: var(--muted); font-weight: 700; }
 
@@ -1076,7 +1070,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   #game .me-extra .me-counters { gap: 6px; }
 }
 
-/* Invite sheet: the connection in words, beside the same dot as the header's */
+/* Connection page: the connection in words, beside the same dot as the header's */
 .conn { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; text-align: left; }
 .conn .dot { margin-top: 5px; }
 .conn-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

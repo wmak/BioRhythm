@@ -13,7 +13,8 @@ export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(v)
 export const CHANGES = {
   life: (s, op) => ({...s, life: clamp(s.life + op.d, -999, 9999)}),
   cmd: (s, op) => {
-    const arr = [...(s.cmd[op.src] || [0, 0])]
+    // (only the counters' own entries: a source named like something every object has isn't one)
+    const arr = [...(Object.hasOwn(s.cmd, op.src) && Array.isArray(s.cmd[op.src]) ? s.cmd[op.src] : [0, 0])]
     const next = clamp((arr[op.i] || 0) + op.d, 0, 999)
     const applied = next - (arr[op.i] || 0)
     arr[op.i] = next
