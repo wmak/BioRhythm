@@ -275,17 +275,21 @@ export function renderTable() {
     const rot = seatRot[i] ?? defaultRot(i, n)
     inner.dataset.rot = rot
     if (p) {
+      // Like a commander damage card: the name is a header, and the commander art sits only
+      // behind the life total and badges, in a tile of their own
+      const tile = document.createElement('div'); tile.className = 'card-tile'
       const thumbs = artOf(id).slice(0, p.commanders === 2 ? 2 : 1)
       if (thumbs.some(Boolean)) {
         const bg = document.createElement('div'); bg.className = 'other-art'
         renderArtStrip(bg, thumbs)
-        inner.append(bg)
+        tile.append(bg)
       }
       const lethal = Object.values(p.cmd || {}).flat().some(v => v >= CMD_LETHAL) || p.poison >= POISON_LETHAL
       const queued = p.queuedLife ?? 0, waiting = p.pend?.length ?? 0
       const nm = document.createElement('div'); nm.className = 'seat-name'; nm.textContent = p.name
       const lf = document.createElement('div'); lf.className = 'seat-life' + (p.life <= 0 || lethal ? ' dead' : ''); lf.textContent = p.stale === 'restore' ? '?' : p.life
-      inner.append(nm, lf)
+      tile.append(lf)
+      inner.append(nm, tile)
       if (!arranging) {
         const more = document.createElement('button')
         more.className = 'seat-more'
@@ -295,14 +299,14 @@ export function renderTable() {
         inner.append(more)
         const lo = document.createElement('span'); lo.className = 'seat-h minus'; lo.textContent = '−'
         const hi = document.createElement('span'); hi.className = 'seat-h plus'; hi.textContent = '+'
-        inner.append(lo, hi)
+        tile.append(lo, hi)
       }
       if (waiting && !online.has(id) && !p.local) {
         const q = document.createElement('div'); q.className = 'seat-away'; q.textContent = queued ? `${queued > 0 ? '+' : '−'}${Math.abs(queued)} queued` : 'changes queued'
-        inner.append(q)
+        tile.append(q)
       }
       // Compact icon + number badges in one row: worst commander damage (icon in the
-      // source's colour), poison, break, asleep. The ⚔ ☠ panel has the full breakdown.
+      // source's colour), poison, break. The ⚔ ☠ panel has the full breakdown.
       const badges = document.createElement('div'); badges.className = 'seat-badges'
       const badge = (icon, text, cls = '', iconColor) => {
         const b = document.createElement('span'); b.className = 'seat-badge ' + cls
@@ -319,8 +323,7 @@ export function renderTable() {
       if (worstCmd) badge('⚔', worstCmd, worstCmd >= CMD_LETHAL - 6 ? 'warn' : '', worstColor)
       if (p.poison) badge('☠', p.poison, p.poison >= POISON_LETHAL - 3 ? 'warn' : '')
       if (p.brk) badge('☕', '', 'muted')
-      else if (!online.has(id) && !p.local) badge('☾', '', 'muted')
-      if (badges.childElementCount) inner.append(badges)
+      if (badges.childElementCount) tile.append(badges)
     } else {
       const e = document.createElement('div'); e.className = 'seat-empty'; e.textContent = arranging ? 'Empty seat' : ''
       inner.append(e)

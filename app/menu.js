@@ -45,7 +45,7 @@ async function checkRelay() {
   el.classList.add(result === 'ok' ? 'good' : 'bad')
   el.textContent = result === 'ok' ? '✓ The relay works from this device.'
     : result === 'refused' ? '✗ The relay server answered but refused this username or password. Check them against your provider (and that the account has data left).'
-    : result === 'unreachable' ? "✗ This device can't reach the relay. Check the server name (for Metered it looks like global.relay.metered.ca, not the stun one), or this network may block it."
+    : result === 'unreachable' ? "✗ This device got nothing from the relay. Check the server name first (for Metered: global.relay.metered.ca, from the lines that start with turn), then the username and password. Otherwise this network may be blocking it."
     : ''
   obs.log(result === 'ok' ? 'info' : 'warn', 'relay check', {'relay.result': result, 'app.mode': tableMode ? 'table' : 'player'})
 }
@@ -58,7 +58,7 @@ $('relay-toggle').onclick = () => {
 // Saving reconnects this phone so it uses the relay at once; the others need the new link
 function saveRelay(r) {
   const on = setMyRelay(r, roomCode)
-  if (r && !on) { paintRelay('Fill in all three. The server is a name like example.relay.metered.ca.'); return }
+  if (r && !on) { paintRelay('Fill in all three. The server is a name like global.relay.metered.ca (not the one that starts with stun).'); return }
   openShare()
   paintRelay(on ? 'Relay is on. Share the link or QR code again so the others get it.' : 'Relay removed.')
   rejoin()

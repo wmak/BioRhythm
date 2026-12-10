@@ -11,7 +11,7 @@ import {store} from './env.js'
 const MINE = 'biorhythm:relay' // {host, user, pass} typed on this phone
 const roomKey = code => `biorhythm:relay:${code}` // the same, received in a link for one game
 const ok = r => !!r && [r.host, r.user, r.pass].every(v => typeof v === 'string' && v.length > 0 && v.length <= 300) &&
-  /^[\w.:\-?=&/, ]+$/.test(r.host)
+  /^[\w.:\-?=&/, ]+$/.test(r.host) && hostsIn(r.host).length > 0
 
 // The relay details in use for a game: its link's, else this phone's own
 export const relayFor = code => { const r = store.get(roomKey(code), null) ?? store.get(MINE, null); return ok(r) ? r : null }
@@ -23,12 +23,14 @@ export function setMyRelay(r, code) {
   return ok(r)
 }
 
-// What the browser needs: one entry per address. A plain server name gets the usual four
-// addresses (ports 80 and 443, the last one encrypted: that one passes strict networks).
+// What the browser needs: one entry per address. Whatever was typed or pasted (a plain name, a
+// name with a port, a turn: address, or a provider's whole list), only the server names matter:
+// each gets the usual four addresses (ports 80 and 443, the last one encrypted: that one passes
+// strict networks). A stun. name is not a relay, so it is left out.
+const hostsIn = text => [...new Set((text.toLowerCase().match(/[a-z0-9-]+(\.[a-z0-9-]+)+/g) ?? []).filter(h => !/^stun\./.test(h)))].slice(0, 2)
 function expand(r) {
-  const urls = r.host.split(/[\s,]+/).filter(Boolean).flatMap(h => /^turns?:/i.test(h) ? [h]
-    : /^stuns?:/i.test(h) ? [] : [`turn:${h}:80`, `turn:${h}:80?transport=tcp`, `turn:${h}:443`, `turns:${h}:443?transport=tcp`])
-  return urls.slice(0, 8).map(u => ({urls: u, username: r.user, credential: r.pass}))
+  return hostsIn(r.host).flatMap(h => [`turn:${h}:80`, `turn:${h}:80?transport=tcp`, `turn:${h}:443`, `turns:${h}:443?transport=tcp`])
+    .map(u => ({urls: u, username: r.user, credential: r.pass}))
 }
 export function relayServers(code) {
   const built = TURN_SERVERS.filter(s => s && /^turns?:/i.test([].concat(s.urls)[0] ?? ''))

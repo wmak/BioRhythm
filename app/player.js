@@ -61,7 +61,7 @@ export function renderDuel() {
   $('duel-me-life').textContent = me.life
   $('duel-me').classList.toggle('dead', me.life <= 0 || me.poison >= POISON_LETHAL)
   $('duel-opp').style.setProperty('--c', o?.color ?? 'var(--muted)')
-  $('duel-opp-name').textContent = o ? o.name + (onlineUsers().has(oid) ? '' : ' · asleep') : 'Waiting for opponent…'
+  $('duel-opp-name').textContent = o ? o.name : 'Waiting for opponent…'
   $('duel-opp-life').textContent = o ? o.life : '–'
   $('duel-opp').classList.toggle('dead', !!o && (o.life <= 0 || o.poison >= POISON_LETHAL))
   if (o?.poison) $('duel-opp-name').textContent += ` · ☠ ${o.poison}`
@@ -336,16 +336,20 @@ export function renderOthers() {
     const n = document.createElement('span'); n.className = 'n'; n.textContent = p.name
     const queued = p.queuedLife ?? 0, waiting = p.pend?.length ?? 0
     const l = document.createElement('span'); l.className = 'l'; l.textContent = p.stale === 'restore' ? '?' : p.life
+    // Like a commander damage card: the name is a header on the card, and the commander art sits
+    // only behind the number, in a tile of its own
+    const tile = document.createElement('div'); tile.className = 'card-tile'
     const thumbs = artOf(id).slice(0, p.commanders === 2 ? 2 : 1)
     if (thumbs.some(Boolean)) {
       const bg = document.createElement('div')
       bg.className = 'other-art'
       renderArtStrip(bg, thumbs)
-      el.append(bg)
+      tile.append(bg)
     }
-    el.append(n, l)
-    // Every card has the same three rows: name, life, and one status line that truncates.
-    // Break, asleep / queued, sending and poison all share that line so no card grows.
+    tile.append(l)
+    el.append(n, tile)
+    // Every card has the same rows: name, then the tile with life and one status line that
+    // truncates. Break, queued, sending and poison all share that line so no card grows.
     const st = document.createElement('span'); st.className = 'st'
     const bits = []
     if (p.poison) {
@@ -361,13 +365,12 @@ export function renderOthers() {
       b.textContent = p.brkCalled ? `☕ ${p.brkCalled} called` : called ? '☕ Called' : '☕ Call back'
       b.dataset.callback = id
       bits.push(b)
-    } else if (!online.has(id)) {
-      bits.push(queued ? `asleep · ${queued > 0 ? '+' : '−'}${Math.abs(queued)}` : waiting ? 'asleep · queued' : p.stale === 'restore' ? 'asleep · restoring' : 'asleep')
     } else if (waiting) {
-      bits.push('sending…')
+      // Changes on their way: queued while that phone is away, sending while it's here
+      bits.push(online.has(id) ? 'sending…' : queued ? `${queued > 0 ? '+' : '−'}${Math.abs(queued)} queued` : 'queued')
     }
     bits.forEach((b, k) => { if (k) st.append(' · '); st.append(b) })
-    el.append(st)
+    tile.append(st)
     const r = recentDelta.get(id)
     if (r?.sum) {
       const d = document.createElement('span')

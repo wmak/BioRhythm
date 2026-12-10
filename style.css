@@ -975,3 +975,56 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .relay-check:empty { display: none; }
 .relay-check.good { color: #a8e6b0; }
 .relay-check.bad { color: var(--danger); }
+
+/* ---------- Every player card: name header above, art only behind the number ----------
+   The same shape as a commander damage card: the card is outlined in the player's colour, the
+   name sits on black at the top, and the number lives in a rounded tile that holds the
+   commander art (or a faint grey when there's none). Used by opponent cards, table seats and
+   my own panel. */
+.card-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 0; border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.04);
+}
+.card-tile > .other-art { position: absolute; inset: 0; display: flex; border-radius: inherit; opacity: 1; }
+.card-tile > :not(.other-art) { position: relative; }
+
+/* Opponent cards */
+.others .other, .others.compact .other {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px 7px;
+}
+.others .other > .n { flex: none; align-self: stretch; text-align: center; font-size: 13px; line-height: 18px; text-shadow: none; }
+.others .other > .card-tile { flex: 1 1 auto; padding: 2px 22px 0; }
+.others .other .card-tile .l { font-size: 38px; }
+.others .other .card-tile .st { align-self: stretch; height: 20px; line-height: 20px; }
+/* The − and + hints belong to the tile, as on a commander damage tile */
+.others .other::before, .others .other::after { top: calc(50% + 11px); bottom: auto; transform: translateY(-50%); z-index: 1; }
+.others .other:has(.other-art)::before, .others .other:has(.other-art)::after { color: rgba(255,255,255,.7); text-shadow: 0 1px 3px #000; }
+.others .other .d { top: 4px; right: 8px; }
+
+/* Table seats: the name, then the tile with life and badges (all turned to face the player) */
+.seat .seat-inner { justify-content: flex-start; gap: 6px; padding: 10px; }
+.seat .seat-inner > .seat-name { flex: none; max-width: 70%; text-shadow: none; margin: 0; }
+.seat .seat-inner > .card-tile { flex: 1 1 auto; align-self: stretch; gap: 2px; padding: 6px 12%; }
+.seat .seat-inner > .card-tile .seat-life { text-shadow: 0 1px 3px #000, 0 0 16px #000; }
+
+/* Nothing on a card says a phone is asleep: its card looks the same as everyone else's */
+.other.offline, .others .other.offline { opacity: 1; border-color: color-mix(in srgb, var(--c, #555) 65%, #000); }
+.other.offline .n, .other.offline .l { opacity: 1; }
+
+/* Opponent cards are a little taller, so the name, number and status line all fit */
+.others .other, .others.compact .other { min-height: 118px; }
+.others .other > .card-tile { justify-content: center; padding-bottom: 2px; }
+
+/* My own panel: the same shape. Name at the top on black; the art (or faint grey) is a tile
+   under it, and my total is centred in the tile. The tap halves still cover the whole panel. */
+#game .me { justify-content: center; padding: 40px 10px 10px; }
+#game .me .me-name { position: absolute; top: 0; left: 0; right: 0; height: 40px; line-height: 40px; text-align: center; text-shadow: none; }
+#game .me .me-art { inset: 40px 10px 10px; border-radius: 16px; overflow: hidden; background: rgba(255,255,255,.04); }
+#game .me .me-art::after { content: none; }
+#game .me .me-life, #game .me .me-delta { text-shadow: 0 1px 3px #000, 0 0 16px #000; }
+/* The tile spans the card, so a status line like "☕ Call back" has the whole width */
+.others .other > .card-tile { padding: 2px 4px 0; }
+/* My panel keeps room for its name and a usable tile on short phones */
+#game .me { min-height: 150px; }
+/* The counters card's header stays above the counters scrolling under it */
+.me-extra .extra-toggle { z-index: 3; }
