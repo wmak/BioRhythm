@@ -8,7 +8,7 @@ import {loadSeen, showFirst, showRoll} from './dice.js'
 import {$, APP_ID, DEFAULT_LIFE, demo, ms, obs, shortCmd, store, testroom, touchRoom} from './env.js'
 import {lobbyByLink} from './lobby.js'
 import {renderHistory} from './log.js'
-import {KNOWN_MAX, PEER_STATES, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
+import {KNOWN_MAX, PEER_STATES, gone, goneKey, loadGone, markGone, noteLive, takeGone, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
 import {breakCalled, checkCallback, renderCmd, renderDuel, renderMe, renderOthers, updateStatus} from './player.js'
 import {myArt, myColor, myCommanders, myName, setMyName} from './prefs.js'
 import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbox, onAdjustRequest, ops, outbox, outboxKey, pending, ridLog, setRidLog, settled} from './queues.js'
@@ -36,11 +36,14 @@ export let art = null // per-user state: [artA | null, artB | null], Scryfall im
 export let hist = null // per-user state: my life history
 export let adjust = null // action: ask another phone to change its own life
 let relayNews = null // action: pass relay details to players who joined without them
-// Called whenever someone joins: tell them the relay details, if this phone has any
+let goneNews = null // action: pass on who left the game, to phones that missed their goodbye
+// Called whenever someone joins (or wakes up): tell them the relay details, if this phone has
+// any, and who has left the game
 export function shareRelay() {
   const tell = () => {
     const r = roomCode && relayFor(roomCode)
     if (r && relayNews) Promise.resolve(relayNews.send(r)).catch(() => {})
+    if (goneNews && Object.keys(gone).length) Promise.resolve(goneNews.send(gone)).catch(() => {})
   }
   tell()
   setTimeout(tell, ms(2000)) // once more, in case the newcomer wasn't listening yet
@@ -127,6 +130,11 @@ export function openRoom(code, readyCb) {
   // the relay, which lets it reach everyone else.
   relayNews = room.makeAction('relay')
   relayNews.onMessage(r => { if (roomCode === code && takeRelayFromPeer(code, r)) { obs.log('info', 'relay received from a player'); rejoin() } })
+  goneNews = room.makeAction('gone')
+  loadGone()
+  bye.onMessage((_, ctx) => { if (markGone(ctx.userId, Date.now(), true)) redraw() })
+  goneNews.onMessage(list => { if (roomCode === code && takeGone(list)) redraw() })
+  players.onChange((v, ctx) => { if (v && !ctx.self && !ctx.removed && typeof ctx.userId === 'string') noteLive(ctx.userId) })
   loadLastSeen()
   for (const name of PEER_STATES) liveState(name).onChange((v, ctx) => rememberPeer(name, v, ctx))
   gameReady = false
@@ -194,7 +202,6 @@ export function startGame(code, startLife, ledger = false) {
   // A table's seats count only once its role is known; the two can arrive in either order
   role.onChange(() => redraw())
   tseats.onChange(() => redraw()) // the table's own seats: status, commander damage tiles
-  bye.onMessage((_, ctx) => { forgetQueues(ctx.userId); forgetPeer(ctx.userId); delete known[ctx.userId]; saveKnown(); redraw() })
   // Opponents can change my life by tapping my card; my phone applies it so my total stays mine
   adjust.onRequest(onAdjustRequest)
   art.onChange((_, ctx) => { if (!ctx.self) redraw() })
@@ -359,7 +366,7 @@ export function publish() {
 export async function closeRoom() {
   rejoining = false
   const r = room
-  room = players = game = art = hist = adjust = bye = role = tseats = relayNews = null
+  room = players = game = art = hist = adjust = bye = role = tseats = relayNews = goneNews = null
   clearTimeout(readyTimer)
   gameReady = false
   pending.clear(); outbox.clear(); ops.clear(); settled.clear()
@@ -376,8 +383,11 @@ export async function switchGame() {
 }
 export async function leaveGame() {
   $('menu-sheet').close()
-  try { await bye?.send({}) } catch {}
-  for (const k of [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey()]) store.del(k)
+  try {
+    await bye?.send({})
+    await new Promise(r => setTimeout(r, ms(400))) // let the goodbye go out before the connections close
+  } catch {}
+  for (const k of [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey(), goneKey()]) store.del(k)
   await closeRoom()
   me = null // #12: nothing should write to the old room after leaving
   roomCode = null

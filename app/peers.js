@@ -147,6 +147,48 @@ export function forgetPlayer(id) {
   forgetQueues(id)
   redraw()
 }
+// Players who left on purpose. Their goodbye only reaches the phones connected at that moment,
+// so each phone keeps the list (per room) and passes it on to every phone that joins or wakes up.
+// A player who comes back (same browser, same id) shows up live again and clears it.
+export const GONE_MAX = 32
+export let gone = {}
+const liveAt = new Map() // when each player was last seen live, by this phone's clock
+export const goneKey = () => `biorhythm:gone:${roomCode}`
+export function loadGone() {
+  const o = store.get(goneKey(), {})
+  gone = o && typeof o === 'object' && !Array.isArray(o) ? o : {}
+  liveAt.clear()
+}
+const onlineIds = () => new Set(Object.values(room?.getPeers() ?? {}).map(p => p.userId))
+// direct: the goodbye came from the player themselves (they're still connected as they send it)
+export function markGone(id, t, direct = false) {
+  if (typeof id !== 'string' || !id || id.length > 64 || id === selfUserId || !saneStamp(t)) return false
+  if (!direct && (onlineIds().has(id) || (liveAt.get(id) ?? 0) > t)) return false
+  const had = !!known[id] || PEER_STATES.some(n => lastSeen[n][id] !== undefined)
+  forgetQueues(id)
+  forgetPeer(id)
+  delete known[id]
+  saveKnown()
+  if (!(gone[id] >= t)) {
+    gone[id] = t
+    const ids = Object.keys(gone).sort((a, b) => gone[b] - gone[a])
+    for (const old of ids.slice(GONE_MAX)) delete gone[old]
+    if (roomCode) store.set(goneKey(), gone)
+  }
+  return had || direct
+}
+export function noteLive(id) {
+  liveAt.set(id, Date.now())
+  if (gone[id] === undefined) return
+  delete gone[id]
+  if (roomCode) store.set(goneKey(), gone)
+}
+export function takeGone(list) {
+  if (!selfUserId || !list || typeof list !== 'object' || Array.isArray(list)) return false
+  let changed = false
+  for (const [id, t] of Object.entries(list).slice(0, GONE_MAX)) if (markGone(id, t)) changed = true
+  return changed
+}
 // Table display phones that are online
 export const onlineTables = () => Object.values(room?.getPeers() ?? {}).filter(p => role?.get(p.userId) === 'table').length
 // Online players, not counting a table display phone

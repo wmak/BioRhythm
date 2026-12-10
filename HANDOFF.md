@@ -207,3 +207,9 @@ Rules that keep this working:
 - Respect Scryfall's API limits: autocomplete 10/s, `/cards/named` and `/cards/search` 2/s, and a 30 s back-off on 429. Images on cards.scryfall.io have no limit. Credit artists.
 - **Commits and pushes only on his explicit say-so in the current request.** A push to `main` updates the live site.
 - He reviews changes in the demo and likes short, plain-language reports.
+
+## Leaving the game (who left is passed on)
+- The `bye` goodbye only reaches phones connected at that moment, so a sleeping phone, the table, or one that couldn't reach the leaver kept showing them as asleep.
+- Each phone now keeps a per-room list of who left (`biorhythm:gone:CODE`, `gone`/`markGone`/`takeGone`/`noteLive` in `app/peers.js`) and sends it on the `gone` action to everyone who joins or wakes (in `shareRelay`). The leaver waits 400 ms after `bye` before closing so the goodbye goes out.
+- A player who comes back with the same browser (same id) shows up live and is taken off the list. A list entry is ignored for a player this phone has seen live since they left.
+- Tests: `tests/leaving.spec.mjs`.

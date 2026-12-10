@@ -141,7 +141,6 @@ export function startTable(code, startLife) {
   })
   hist.onChange(() => { if ($('hist-sheet').open) renderHistory() })
   put(role, 'table')
-  bye.onMessage((_, ctx) => { forgetQueues(ctx.userId); forgetPeer(ctx.userId); delete known[ctx.userId]; saveKnown(); renderTable() })
   if (startLife && !saved.game) markGameReady() // a brand-new game: there's no older shared state to lose
 
   const adoptLedger = (ledger, at) => {
