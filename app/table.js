@@ -517,7 +517,20 @@ $('t-seats').onclick = () => {
   if (arranging) $('t-hint')._t = setTimeout(() => { $('t-hint').hidden = true }, 3000)
 }
 matchMedia('(orientation: portrait)').addEventListener('change', () => { if (tableMode) renderTable() })
-$('t-seat-minus').onclick = () => { seatCount = Math.max(1, seats.length - 1); saveTable(); renderTable() }
+// − removes one of the table's own seats: an unused one if there is one, else the last used one
+// (a seat someone tapped stays "used", so it's never handed to a phone or trimmed by itself).
+// Seats that belong to a phone are never removed here.
+$('t-seat-minus').onclick = () => {
+  const own = seats.map((id, k) => isLocal(id) ? k : -1).filter(k => k >= 0)
+  const k = own.findLast(i => untouched(seats[i])) ?? own.at(-1)
+  if (k === undefined || seats.length <= 1) return
+  delete locals[seats[k]]
+  seats.splice(k, 1)
+  // Seats after it move up one place and keep facing the way they did
+  seatRot = Object.fromEntries(Object.entries(seatRot).filter(([i]) => +i !== k).map(([i, r]) => [+i > k ? +i - 1 : +i, r]))
+  seatCount = Math.max(1, seats.length)
+  saveTable(); renderTable()
+}
 $('t-seat-plus').onclick = () => { seatCount = Math.min(8, seats.length + 1); saveTable(); renderTable() }
 // Tap a seat's left/right half (as its player sees it) for −1 / +1; hold for ±5
 bindHold($('seats'), e => {

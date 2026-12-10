@@ -525,7 +525,14 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .cmd-chip-h.plus { right: 7px; }
 
 /* ---------- Fixes: ✕ always reachable, revert ---------- */
-.sheet-x { position: fixed; }
+/* Sticky, not fixed: it stays at the top while the sheet scrolls, and taps reach it. Firefox for
+   Android drew a fixed ✕ inside the scrolling sheet in one place but took taps for it in another
+   (its toolbar slides in and out), so tapping it did nothing. The negative bottom margin lets the
+   sheet's title sit beside it. */
+.sheet > .sheet-x {
+  position: sticky; top: 0; align-self: flex-end; flex-shrink: 0;
+  margin: -4px -4px calc(-44px - 12px) 0;
+}
 .hist-row.tappable, .duel-row { cursor: pointer; }
 .hist-row.tappable:active, .duel-row:not(.reset):active { background: rgba(255,255,255,.08); }
 .hist-row.undone, .duel-row.undone { opacity: .35; }
@@ -959,3 +966,8 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .relay-box[hidden] { display: none; }
 .relay-box .field input { font-size: 16px; }
 #relay-toggle { align-self: center; }
+
+/* The sticky ✕ (above) takes no room in the sheet; match the tighter gap on short screens */
+@media (orientation: portrait) and (max-height: 700px), (orientation: landscape) and (max-height: 480px) {
+  .sheet > .sheet-x { margin-bottom: calc(-44px - 8px); }
+}
