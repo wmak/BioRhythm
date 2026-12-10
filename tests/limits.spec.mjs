@@ -56,6 +56,7 @@ test("an expired game that can't be made again right now keeps what the phone sa
   expect(await forget(a, code)).toBe(204)
   await expect(a.locator('#code-error')).toHaveText('Too many new games from this network. Try again in 2 minutes.')
   await expect(a.locator('#lobby')).toBeVisible()
+  await expect(a.locator('#code-error')).toBeVisible() // (also for whoever started it from the Create tab)
   expect(await saved(a, code)).toBe(true)
 })
 

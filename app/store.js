@@ -20,6 +20,11 @@ import {ms, store as ls} from './env.js'
 
 export const OPS_MS = 300 // taps go out this often at most
 export const RESEND_MS = 4000 // a change with no answer by then goes again (same id: it counts once)
+// Just after a welcome, a change to a player the server's game doesn't have waits this long for
+// them to appear: after a server restart that lost their joining, my changes to them (sent again)
+// can reach the room before they have reconnected, and the server would refuse them for good.
+// Past it the change goes anyway (refused if they really left, as before).
+export const ABSENT_MS = 10000
 export const SNAP_LOG = 120 // Log lines kept in the phone's copy
 const KIND = {life: 'l', cmd: 'c'}
 // Quick taps on one counter join one Log line within this (as the server groups them; the test
@@ -30,6 +35,7 @@ export const S = {code: null, self: null, game: null, players: {}, log: [], offs
 // {id, to, kind, d, src?, i?, base, tt, st, sent?, at?, mark?, run?}. base: the reset or revert
 // it was made after (null: made before this phone had ever heard the game, filled in when sent)
 let outbox = []
+let welcomedAt = 0 // when the latest welcome (or reload) came (see ABSENT_MS)
 // Controls: {id, msg, st: 'new'|'sent'|'acked', made, went?, at?, wait?, base?}. An acked one is
 // kept until the server says it has saved (it saves most in batches, so a restart could lose one
 // it has answered). went: it has been sent at least once, so it may have landed. base (a reset,
@@ -113,7 +119,13 @@ export function closeStore() {
 // The connection dropped: nothing goes on the next one until its welcome (the server then says
 // which of mine it has, and a reset of mine goes again before the taps made after it)
 export function connectionDown() { S.welcomed = false }
-export function forgetStore(code) { ls.del(snapKey(code)); ls.del(`biorhythm:ops:${code}`); ls.del(`biorhythm:ctl:${code}`) }
+export function forgetStore(code) { ls.del(snapKey(code)); ls.del(`biorhythm:ops:${code}`); ls.del(`biorhythm:ctl:${code}`); ls.del(newKey(code)) }
+// A game this phone is starting that the server hasn't made yet ({start, ledger}): kept until
+// the first welcome, so a reload (or Join after a start was refused) starts it again rather than
+// asking for a code nobody made, which the server would answer 'No game' (and forget my taps)
+const newKey = code => `biorhythm:new:${code}`
+export const starting = code => ls.get(newKey(code), null)
+export const noteStarting = (code, opts) => ls.set(newKey(code), opts)
 export const hasCopy = code => !!ls.get(snapKey(code), null)?.game
 
 // ---------- What the server says ----------
@@ -125,7 +137,8 @@ export function receive(m) {
     // room was rebuilt from a newer phone's copy) is like a fresh welcome for what it has of mine
     const rebuilt = m.type === 'reload' && !m.ack && S.game?.run && m.game?.run !== S.game.run
     S.game = m.game; S.players = m.players ?? {}; S.log = Array.isArray(m.log) ? m.log : []
-    S.self = m.self; S.offset = m.now - Date.now(); S.welcomed = true
+    S.self = m.self; S.offset = m.now - Date.now(); S.welcomed = true; welcomedAt = Date.now()
+    if (m.type === 'welcome') ls.del(newKey(S.code)) // made: from now on it's joined
     if (m.type === 'welcome' || rebuilt) {
       // Which of mine the server has (it may have restarted and lost some): the rest go again.
       // A game that came back from a phone's copy (it had expired) is a new run: what the old one
@@ -164,6 +177,8 @@ export function receive(m) {
     }
     if (m.dropped) S.log = S.log.filter(e => e.p || !m.dropped.includes(e.n))
     if (m.ack) acks(m.ack)
+    // A player back in the game: my changes to them that were waiting for them go now (see ABSENT_MS)
+    if (Object.entries(m.players ?? {}).some(([id, p]) => p && !before[id]) && outbox.some(o => o.st === 'new')) later()
     notify({type: 'upd', before})
   } else if (m.type === 'saved') {
     const n = outbox.length + ctls.length
@@ -180,6 +195,7 @@ export function receive(m) {
 // only because too many came at once ('busy') is kept, and goes again more slowly.
 function acks(list) {
   const now = Date.now()
+  let anyBusy = false
   for (const a of list) {
     if (!a || typeof a.id !== 'string') continue
     const busy = !a.ok && a.why === 'busy'
@@ -187,7 +203,12 @@ function acks(list) {
     if (c) {
       // Too many at once (resets, rolls…): not carried out, so it goes again a little later, and
       // until it has landed it can still expire like one never sent
-      if (busy) { c.st = 'new'; c.went = false; c.wait = now + ms(2000) * (1 + Math.min(4, c.busy = (c.busy ?? 0) + 1)) }
+      // (when the server says it will be let in, if it says)
+      if (busy) {
+        c.st = 'new'; c.went = false; c.busy = (c.busy ?? 0) + 1
+        c.wait = now + (Number.isFinite(a.retryMs) && a.retryMs >= 0 ? Math.min(a.retryMs, 120000) + 250 : ms(2000) * (1 + Math.min(4, c.busy)))
+        anyBusy = true
+      }
       else if (a.ok) c.st = 'acked'
       else {
         ctls = ctls.filter(x => x !== c)
@@ -205,6 +226,13 @@ function acks(list) {
     else outbox = outbox.filter(x => x !== o)
   }
   if (outbox.some(o => o.st === 'new') || ctls.some(c => c.st === 'new')) later()
+  if (anyBusy) notify('busy')
+}
+// A roll, pick, reset, revert or restore of mine waiting because too many came at once: which,
+// and when it goes again (ms from now), or null
+export function heldBack() {
+  const c = ctls.findLast(c => c.st === 'new' && c.busy && (c.wait ?? 0) > Date.now())
+  return c ? {type: c.msg.type, sides: c.msg.sides, inMs: c.wait - Date.now()} : null
 }
 
 // ---------- My changes ----------
@@ -270,7 +298,8 @@ export function flush() {
     // Held back (busy): a reset, revert or restore holds back what came after it too, or the
     // server would refuse my taps made after it as made before
     if ((c.wait ?? 0) > now) { if (REWIND.has(c.msg.type)) { later(); saveSoon(); return } continue }
-    if (!sendFn(c.msg)) return
+    // (a reset says which game it was pressed in: the server refuses one meant for a game since replaced)
+    if (!sendFn(c.msg.type === 'reset' ? {...c.msg, base: c.base ?? null} : c.msg)) return
     c.st = 'sent'; c.at = now; c.went = true
   }
   // Pace is spent only on changes that went (one that couldn't go costs nothing)
@@ -284,8 +313,11 @@ export function flush() {
   }
   // (made after a reset, revert or restore of mine with no answer yet: they wait for it)
   const unanswered = new Set(ctls.filter(c => c.st !== 'acked' && REWIND.has(c.msg.type)).map(c => c.id))
+  // (to a player the game doesn't have, just after a welcome: they wait a little, see ABSENT_MS)
+  const absentWait = now - welcomedAt < ms(ABSENT_MS)
   for (const o of outbox) {
     if (o.st !== 'new' || unanswered.has(o.base)) continue
+    if (absentWait && !S.players[o.to]) { held = true; continue }
     const b = paced(o.to, now)
     if (b.left - (inBatch[o.to] ?? 0) < 1) { held = true; continue }
     o.base ??= S.game?.rewind ?? 0 // made before this phone had heard the game: after what it says now
@@ -363,6 +395,8 @@ export const rewindPending = () => !!myRewind()
 // ---------- Reading the game ----------
 // Changes of mine the server doesn't have yet (drawn on top of its state)
 const pendingOps = () => outbox.filter(o => o.st !== 'acked')
+// Commander damage from this source still on its way to the server
+export const dealtPending = src => pendingOps().some(o => o.kind === 'cmd' && o.src === src)
 export const sending = () => outbox.some(o => o.st === 'sent' || (o.st === 'new' && S.welcomed)) || ctls.some(c => c.st === 'sent' || (c.st === 'new' && S.welcomed))
 export const unsent = () => outbox.some(o => o.st !== 'acked') || ctls.some(c => c.st !== 'acked')
 // A player as everyone will see them once my changes land

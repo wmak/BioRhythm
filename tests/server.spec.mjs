@@ -395,8 +395,45 @@ test('room costs: the limits on rolls and resets carry on after the room restart
   clock.t += 1000
   const b = await again('ann')
   await woke.message(b, JSON.stringify({type: 'roll', id: 'late', sides: 6}))
-  expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toEqual({id: 'late', ok: false, why: 'busy'})
+  expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toEqual({id: 'late', ok: false, why: 'busy', retryMs: expect.any(Number)})
   woke.discard()
+})
+
+test("room costs: the room's rows carry on after the room restarts (hibernation), debt included", async () => {
+  const clock = {t: 1e12}
+  const {core, data, phoneConn} = bench({}, {clock})
+  const a = await phoneConn('ann', {create: true})
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  core.rowsLeft(); core.rowBudget.left = -40 // (as after a reset of a very long Log)
+  clock.t += 10
+  await core.message(a, JSON.stringify({type: 'ops', ops: [{id: 'o1', to: 'ann', kind: 'life', d: -1, base: core.g.game.rewind}]}))
+  core.hold(); core.save() // (stored now, whatever the budget, so what's stored has the debt)
+  core.discard(true)
+  const {core: woke, phoneConn: again} = bench(Object.fromEntries(data), {clock})
+  clock.t += 1000
+  const b = await again('ann')
+  await woke.message(b, JSON.stringify({type: 'roll', id: 'late', sides: 6}))
+  expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toMatchObject({ok: false, why: 'busy'})
+  expect(woke.rowsLeft()).toBeLessThan(0)
+  woke.discard()
+})
+
+test("room costs: newer copies sent again and again, their Log lines spread far apart, write only what the room's rows allow", async () => {
+  const clock = {t: 1e12}
+  const {core, phoneConn, writes} = bench({}, {clock, saveMs: 5000}) // (the real room's rows)
+  const copy = (seq, from) => ({seed: {game: {run: 'x', start: 40, seq}, players: {}, log: Array.from({length: 100}, (_, i) => ({n: from + 100 * i, k: 'l', d: -1, af: 39}))}})
+  await phoneConn('ann', copy(20000, 1))
+  const made = writes()
+  expect(made).toBeLessThanOrEqual(6) // (meta, state and a chunk or three of its Log)
+  const w0 = writes()
+  for (let k = 1; k <= 60; k++) {
+    clock.t += CAPS.rewind.everyMs
+    core.uidBudgets.clear() // (not a test of the message budget)
+    await phoneConn('ann', copy(20000 + k, 10001 + k))
+    if (core.saveTimer && core.saveDue <= clock.t) core.save()
+  }
+  expect((writes() - w0) / 10).toBeLessThan(44) // 10 minutes: under 64,000 rows a day
+  core.discard()
 })
 
 test('room storage: a roll while a failed save waits to be tried again does not stall the room', async () => {
@@ -460,7 +497,7 @@ test('room storage: a reset refused as busy is carried out when sent again later
   for (let i = 0; i < CAPS.rewind.burst; i++) { clock.t += 2000; await core.message(a, JSON.stringify({type: 'reset', id: 'r' + i})) }
   clock.t += 2000
   await core.message(a, JSON.stringify({type: 'reset', id: 'late', start: 25}))
-  expect(ack('late')).toEqual({id: 'late', ok: false, why: 'busy'})
+  expect(ack('late')).toEqual({id: 'late', ok: false, why: 'busy', retryMs: expect.any(Number)})
   expect(core.g.game.start).not.toBe(25)
   // (and a resend of one carried out is still answered as done, not busy)
   await core.message(a, JSON.stringify({type: 'reset', id: 'r0'}))
@@ -645,5 +682,49 @@ test("room rules: a hello held up from a phone's older connection doesn't cut of
   await core.message(tab, JSON.stringify({type: 'hello', pv: 2, uid: 'ben', resume: true}))
   expect(newer.closed).toBe(4000)
   expect(core.online().get('ben')).toBe(tab)
+  core.discard()
+})
+
+test('room costs: a table changing all its seats non-stop writes no more rows than the room allows', async () => {
+  const clock = {t: 1e12}
+  const {core, phoneConn, writes} = bench({}, {clock, saveMs: 5000}) // (the real room's batches)
+  const t = await phoneConn('tab', {as: 'table', create: true})
+  await phoneConn('ann')
+  for (let i = 0; i < 12; i++) await core.message(t, JSON.stringify({type: 'seat', id: 's' + i, act: 'add', name: 'S' + i}))
+  const targets = Object.keys(core.g.players).filter(id => id !== 'tab')
+  let k = 0
+  // One change to every seat and player, four times a second (well inside the message budget)
+  const step = async () => {
+    clock.t += 250
+    await core.message(t, JSON.stringify({type: 'ops', ops: targets.map(to => ({id: 'o' + k++, to, kind: 'life', d: k % 2 ? 1 : -2, base: core.g.game.rewind}))}))
+    core.uidBudgets.clear() // (not a test of the message budget)
+    if (core.saveTimer && core.saveDue <= clock.t) core.save()
+  }
+  for (let s = 0; s < 240; s++) await step()
+  const w0 = writes()
+  for (let s = 0; s < 2400; s++) await step()
+  expect((writes() - w0) / 10).toBeLessThan(44) // under 64,000 rows a day
+  // Nothing was refused or lost: it's all saved, only in fewer batches
+  clock.t += 5 * 60000
+  core.save()
+  expect(core.dirty.state).toBe(false)
+  core.discard()
+})
+
+test('room storage: seats added, changed and removed over and over leave nothing behind once the Log trims', async () => {
+  const clock = {t: 1e12}
+  const {core, phoneConn} = bench({}, {clock})
+  const t = await phoneConn('tab', {as: 'table', create: true})
+  await phoneConn('ann')
+  for (let i = 0; i < 3500; i++) {
+    clock.t += 3000
+    await core.message(t, JSON.stringify({type: 'seat', id: 'a' + i, act: 'add', name: 'S'}))
+    const seat = Object.keys(core.g.players).find(id => core.g.players[id].kind === 'seat')
+    await core.message(t, JSON.stringify({type: 'ops', ops: [{id: 'o' + i, to: seat, kind: 'life', d: -1, base: core.g.game.rewind}]}))
+    await core.message(t, JSON.stringify({type: 'seat', id: 'r' + i, act: 'remove', seat}))
+  }
+  expect(core.g.s.floor.n).toBeGreaterThan(0) // (the Log did trim)
+  expect(Object.keys(core.g.s.floor.s).length).toBeLessThanOrEqual(2)
+  expect(core.g.budgets.size).toBeLessThanOrEqual(1001)
   core.discard()
 })

@@ -33,13 +33,13 @@ export function bindHold(el, pick, {multi = false} = {}) {
     return holds.has(null) ? null : undefined
   }
   el.addEventListener('pointerdown', e => {
-    if (holds.size && !multi) return // already holding with another finger
+    if ((holds.size || cancelled.size) && !multi) return // already holding with another finger
     const apply = pick(e)
     if (!apply) return
     const k = e.pointerId ?? null
     if (holds.has(k)) stop(holds.get(k))
     e.preventDefault()
-    const h = {apply, held: false, repeatTimer: null}
+    const h = {apply, held: false, repeatTimer: null, x: e.clientX, y: e.clientY}
     h.holdTimer = setTimeout(() => {
       h.held = true
       apply(HOLD_STEP)
@@ -55,11 +55,47 @@ export function bindHold(el, pick, {multi = false} = {}) {
     stop(h)
     if (!h.held) h.apply(1)
   })
+  // A finger that moves a little is taken by the browser as the start of a pan (touch-action:
+  // manipulation), which cancels the pointer though nothing scrolls (and Firefox cancels a long
+  // press). The finger is still on the control: its tap or hold goes on until the finger lifts
+  // (touchend), unless something did scroll or it slid well away (a swipe, not a tap).
   window.addEventListener('pointercancel', e => {
     const k = find(e)
     if (k === undefined) return
-    stop(holds.get(k))
+    const h = holds.get(k)
     holds.delete(k)
+    if (e.pointerType === 'touch' && h.tid !== undefined) cancelled.add(h)
+    else stop(h)
   })
+  const cancelled = new Set()
+  const drop = () => { for (const h of cancelled) stop(h); cancelled.clear() }
+  const away = (t, h) => Math.hypot(t.clientX - h.x, t.clientY - h.y)
+  // Which touch is which hold's finger: the one that went down where it did
+  el.addEventListener('touchstart', e => {
+    for (const t of e.changedTouches) {
+      const h = [...holds.values()].filter(h => h.tid === undefined).reduce((best, h) => !best || away(t, h) < away(t, best) ? h : best, null)
+      if (h) h.tid = t.identifier
+      // A touch's end goes to the element it started on, and never reaches window if a redraw has
+      // removed that element (cards and chips are rebuilt on every change): hear it there too
+      t.target.addEventListener('touchend', touchEnd)
+      t.target.addEventListener('touchcancel', touchCancel)
+    }
+  }, {passive: true})
+  const mine = t => [...cancelled].find(h => h.tid === t.identifier)
+  function touchEnd(e) {
+    for (const t of e.changedTouches) {
+      const h = mine(t)
+      if (!h) continue
+      cancelled.delete(h)
+      stop(h)
+      if (!h.held && away(t, h) < 40) h.apply(1)
+    }
+  }
+  function touchCancel(e) { for (const t of e.changedTouches) { const h = mine(t); if (h) { cancelled.delete(h); stop(h) } } }
+  window.addEventListener('touchend', touchEnd)
+  window.addEventListener('touchcancel', touchCancel)
+  window.addEventListener('scroll', drop, true)
+  window.addEventListener('blur', drop)
+  document.addEventListener('visibilitychange', drop)
   el.addEventListener('contextmenu', e => e.preventDefault())
 }

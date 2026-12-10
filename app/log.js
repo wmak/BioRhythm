@@ -1,6 +1,6 @@
 // The Log sheet, and reverting or restoring the game from it. The server keeps one Log for the
 // whole game (server/game.js): every change to anyone, resets, reverts, rolls and picks.
-import {$, obs} from './env.js'
+import {$, obs, store} from './env.js'
 import * as St from './store.js'
 import {me, restoreTo, revertTo, selfUserId} from './sync.js'
 import {cmdLabel, isTable} from './peers.js'
@@ -26,9 +26,39 @@ export function rollText(e) {
 }
 
 // ---------- History ----------
+// The Log's lines, newest first (the game before the last reset after this one's)
+const logLines = () => St.logRows().filter(e => ['l', 'c', 'r', 'rs', 'v', 'x'].includes(e.k))
+  .sort((a, b) => (b.p ? 0 : 1) - (a.p ? 0 : 1) || b.n - a.n || (b.tt ?? b.at) - (a.tt ?? a.at))
+// One Log line's text: main (a change shows its amount in a coloured <b>) and the small line under it
+function fillLine(e, main, sub) {
+  const t = e.tt ?? e.at
+  const by = nameOf(e.by, e.bn)
+  if (e.k === 'r') {
+    main.textContent = e.by ? `Game reset by ${by} · everyone at ${e.af}` : `New game · everyone at ${e.af}`
+    sub.textContent = timeOf(t)
+  } else if (e.k === 'rs') {
+    main.textContent = `↺ ${isTable(e.by) ? 'The table' : by} restored the game from ${timeOf(e.toAt)}`
+    sub.textContent = timeOf(t)
+  } else if (e.k === 'x') {
+    main.textContent = rollText(e)
+    sub.textContent = timeOf(t)
+  } else if (e.k === 'v') {
+    main.textContent = `↺ ${isTable(e.by) ? 'The table' : by} reverted to ${timeOf(e.toAt)}`
+    sub.textContent = timeOf(t)
+  } else {
+    const d = document.createElement('b')
+    d.className = e.d > 0 ? 'pos' : 'neg'
+    d.textContent = (e.d > 0 ? '+' : '−') + Math.abs(e.d)
+    main.append(`${nameOf(e.who, e.wn)} `, d, ` → ${e.af}`)
+    const parts = []
+    if (e.k === 'c') parts.push(`commander damage from ${cmdFrom(e)}`)
+    if (e.by && e.by !== e.who) parts.push(`by ${by}`)
+    parts.push(timeOf(t))
+    sub.textContent = parts.join(' · ')
+  }
+}
 export function renderHistory() {
-  const rows = St.logRows().filter(e => ['l', 'c', 'r', 'rs', 'v', 'x'].includes(e.k))
-    .sort((a, b) => (b.p ? 0 : 1) - (a.p ? 0 : 1) || b.n - a.n || (b.tt ?? b.at) - (a.tt ?? a.at))
+  const rows = logLines()
   const list = $('hist-list')
   if (!rows.length) { list.innerHTML = '<p class="hint">No changes yet.</p>'; return }
   list.replaceChildren(...rows.slice(0, 120).map(e => {
@@ -37,41 +67,47 @@ export function renderHistory() {
     row.style.setProperty('--c', ['l', 'c'].includes(e.k) ? colorOf(e.who) || 'var(--muted)' : 'var(--muted)')
     const t = e.tt ?? e.at
     // Tap a change to put the game back to just after it (not a revert marker itself). Rows from
-    // before the last reset restore that game instead.
-    if (!['v', 'rs', 'x'].includes(e.k) && Number.isFinite(e.n) && !(e.p && e.k === 'r')) {
+    // before the last reset restore that game instead, its start too: poison and tax aren't
+    // listed, so a game where only they changed is brought back from its first line (the server
+    // keeps the poison and tax changes made right after the line tapped).
+    if (Number.isFinite(e.n) && (e.p ? e.k !== 'x' : !['v', 'rs', 'x'].includes(e.k))) {
       row.classList.add('tappable')
       row.tap = () => e.p ? openRestore(e.n, t) : openRevert(e.n, t)
     }
     const main = document.createElement('div'); main.className = 'hist-main'
     const sub = document.createElement('div'); sub.className = 'hist-sub'
-    const by = nameOf(e.by, e.bn)
-    if (e.k === 'r') {
-      main.textContent = e.by ? `Game reset by ${by} · everyone at ${e.af}` : `New game · everyone at ${e.af}`
-      sub.textContent = timeOf(t)
-    } else if (e.k === 'rs') {
-      main.textContent = `↺ ${isTable(e.by) ? 'The table' : by} restored the game from ${timeOf(e.toAt)}`
-      sub.textContent = timeOf(t)
-    } else if (e.k === 'x') {
-      main.textContent = rollText(e)
-      sub.textContent = timeOf(t)
-    } else if (e.k === 'v') {
-      main.textContent = `↺ ${isTable(e.by) ? 'The table' : by} reverted to ${timeOf(e.toAt)}`
-      sub.textContent = timeOf(t)
-    } else {
-      const d = document.createElement('b')
-      d.className = e.d > 0 ? 'pos' : 'neg'
-      d.textContent = (e.d > 0 ? '+' : '−') + Math.abs(e.d)
-      main.append(`${nameOf(e.who, e.wn)} `, d, ` → ${e.af}`)
-      const parts = []
-      if (e.k === 'c') parts.push(`commander damage from ${cmdFrom(e)}`)
-      if (e.by && e.by !== e.who) parts.push(`by ${by}`)
-      parts.push(timeOf(t))
-      sub.textContent = parts.join(' · ')
-    }
+    fillLine(e, main, sub)
     row.append(main, sub)
     return row
   }))
 }
+
+// ---------- The newest Log line, under My Commander's Damage ----------
+// One line, cut short with … if it doesn't fit; tap it to open the Log. Hidden from the Menu, and
+// left out on screens too short for it.
+export let lastLogOn = store.get('biorhythm:lastLog', true)
+export function setLastLogOn(on) { lastLogOn = on; store.set('biorhythm:lastLog', on); renderLastLog() }
+export function renderLastLog() {
+  const box = $('last-log')
+  const e = lastLogOn && !$('dealt').hidden ? logLines().find(x => !x.p) : null
+  box.hidden = !e
+  if (!e) return
+  const main = document.createElement('span'); main.className = 'last-log-main'
+  const sub = document.createElement('span'); sub.className = 'last-log-sub'
+  fillLine(e, main, sub)
+  box.classList.toggle('undone', !!e.x)
+  box.style.setProperty('--c', ['l', 'c'].includes(e.k) ? colorOf(e.who) || 'var(--muted)' : 'var(--muted)')
+  box.replaceChildren(main, sub)
+  // On a short screen it would push the counters card under my life into a scroll bar: leave it
+  // out there (a card that scrolls anyway, as on a phone held sideways, isn't made worse by it)
+  const extra = $('me-extra')
+  const over = () => extra.scrollHeight - extra.clientHeight
+  const withLine = over()
+  if (withLine > 0) { box.hidden = true; if (over() > 0) box.hidden = false }
+}
+$('last-log').onclick = () => { renderHistory(); $('hist-sheet').showModal() }
+addEventListener('resize', () => { if (!$('game').hidden) renderLastLog() })
+
 // The rows are rebuilt on every update while the Log is open, so a row can be replaced between
 // finger down and up and its click lost. Remember the row's action on pointerdown and run it on
 // pointerup anywhere in the list instead (as #7 does for call-backs).
@@ -82,7 +118,14 @@ export function tapRows(list) {
   window.addEventListener('pointerup', e => {
     const tap = down
     down = null
-    if (tap && list.contains(e.target)) tap()
+    if (!tap || !list.contains(e.target)) return
+    // The action opens a sheet under the finger, and on a touch screen the tap's click then lands
+    // on it (straight on Revert, or on Cancel). Swallow that one click.
+    const eat = c => { c.stopPropagation(); c.preventDefault(); off() }
+    const off = () => { window.removeEventListener('click', eat, true); clearTimeout(timer) }
+    const timer = setTimeout(off, 600)
+    window.addEventListener('click', eat, true)
+    tap()
   })
 }
 tapRows($('hist-list'))

@@ -64,6 +64,28 @@ for (const [w, h] of [[390, 660], [360, 640]]) {
   })
 }
 
+// On a short screen (a phone turned sideways) the open counters card scrolls, but never shrinks
+// to just its header: one full row of counters always shows above the header (the page scrolls)
+for (const [w, h] of [[720, 360], [915, 412]]) {
+  test(`demo at ${w}x${h}: the open counters card shows a full row above its header`, async ({browser}) => {
+    const context = await track(await browser.newContext({viewport: {width: w, height: h}, reducedMotion: 'reduce'}))
+    const page = await context.newPage()
+    page.on('pageerror', err => { throw err })
+    await page.goto(`/?demo&seat=1&ns=short${w}&room=DMT${room()}`)
+    await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
+    await expect(page.locator('#me-extra')).not.toHaveClass(/collapsed/)
+    const box = await page.locator('#me-extra').evaluate(e => {
+      const cs = getComputedStyle(e)
+      return {
+        room: e.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - e.querySelector('.extra-toggle').offsetHeight,
+        row: e.querySelector('.me-counters').offsetHeight,
+      }
+    })
+    expect(box.row).toBeGreaterThan(0)
+    expect(box.room).toBeGreaterThanOrEqual(box.row)
+  })
+}
+
 // The menu at its tallest (alone in a game, so the game mode row shows too) fits without a
 // scroll bar on a shorter phone, such as one in a browser under its address bar
 for (const [w, h] of [[390, 740], [360, 640]]) {

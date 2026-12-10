@@ -7,10 +7,10 @@ import {addGoodbye, dropGoodbye, sendGoodbyes} from './goodbyes.js'
 import {artUrl, fillArtUrls} from './art.js'
 import {showNews} from './dice.js'
 import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, showCode, shortCode, store, testroom, touchRoom} from './env.js'
-import {lobbyByLink} from './lobby.js'
+import {lobbyByLink, openCard} from './lobby.js'
 import {renderHistory} from './log.js'
 import {recentDelta} from './peers.js'
-import {breakCalled, renderCmd, renderMe, renderOthers, updateStatus} from './player.js'
+import {breakCalled, changedByOther, renderCmd, renderMe, renderOthers, updateStatus} from './player.js'
 import {myArt, myColor, myCommanders, myName, setMyName} from './prefs.js'
 import * as St from './store.js'
 import {leaveTable, renderTable, startTable, tableMode} from './table.js'
@@ -35,14 +35,16 @@ export const myProfile = () => ({name: myName || 'Player', color: myColor, comma
 // create: this phone is starting the game. Only creating makes a game on the server; joining a
 // code nobody created gets "no such game" (roomMissing). resume: this phone has this game saved,
 // so if the server has deleted it (a day after its last use) it comes back from that copy.
-export const connect = (code, {create = false, resume = false, start, ledger} = {}) => joinServerRoom({
+// onDown only from the room in use: one left on purpose can give up on its leave seconds later,
+// after this game was opened again, and mustn't mark that new connection as down
+export const connect = (code, {create = false, resume = false, start, ledger} = {}) => { const r = joinServerRoom({
   url: SYNC_URL, code, create, resume, speed: SPEED, test: !!testroom, uid: demo ? demo.demoUid(tableMode) : null,
   hello: () => ({as: tableMode ? 'table' : 'phone', profile: tableMode ? {name: 'Table'} : myProfile(),
     ...(create ? {start, ledger: !!ledger} : {}), seed: St.seed(), ...(demo ? {demo: demo.demoSetup()} : {})}),
   onMessage: m => { if (roomCode === code) heard(m) },
   onRoomError: (kind, info) => roomMissing(code, kind, info),
-  onDown: () => { if (roomCode === code) St.connectionDown() },
-})
+  onDown: () => { if (roomCode === code && room === r) St.connectionDown() },
+}); return r }
 
 // The server needs newer code than this page has: refresh. By itself only when none of my
 // changes is still on its way and no tap is adding up; otherwise the banner asks (what's on its
@@ -102,6 +104,7 @@ export async function roomMissing(code, kind, info = {}) {
     : kind === 'limited' ? `Too many wrong codes from this network. Try again in ${later}.`
     : `No game ${showCode(code)}. Check the code, or start a new game.`
   $('code-error').hidden = false
+  openCard('join') // the reason shows on the Join tab, even for whoever started the game
 }
 
 // ---------- Opening a game ----------
@@ -128,6 +131,9 @@ export function startGame(code, startLife, ledger = false) {
   // Playing this game as a phone now: a refresh must not bring it back as the table display it
   // once was here (removed, refused, or its tab closed without Exit)
   if (!demo && store.get('biorhythm:tableRoom', null) === code) store.del('biorhythm:tableRoom')
+  // A game I started that the server hasn't made yet (reloaded before it answered): start it again
+  const made = startLife == null && !St.hasCopy(code) ? St.starting(code) : null
+  if (made) { startLife = made.start; ledger = !!made.ledger } else if (startLife != null) St.noteStarting(code, {start: startLife, ledger})
   pendingStart = startLife ?? null
   openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), start: startLife, ledger})
   refreshMe()
@@ -150,11 +156,15 @@ function heard(m) {
     (m.log ?? []).some(e => ['l', 'c'].includes(e?.k) && e.who === selfUserId && e.by !== selfUserId) &&
     !(m.log ?? []).some(e => ['r', 'rs', 'v'].includes(e?.k))
   const lifeWas = tapped ? me?.life : null
+  // Someone else changed my life, commander damage or poison: a chime, if I've turned it on
+  const byOther = m.type === 'upd' && !tableMode &&
+    (m.log ?? []).some(e => ['l', 'c', 'p'].includes(e?.k) && e.who === selfUserId && e.by && e.by !== selfUserId)
   const before = St.receive(m)
   if (m.self) selfUserId = m.self
   if (m.type === 'upd') noteDeltas(before)
   refreshMe()
   if (lifeWas != null && me && me.life !== lifeWas) showMyDelta(me.life - lifeWas)
+  if (byOther) changedByOther()
   if (m.type === 'welcome') { try { sessionStorage.removeItem(RELOADS) } catch {} } // new enough again
   if (m.type === 'welcome' || m.type === 'reload') {
     const mine = St.S.players[selfUserId]

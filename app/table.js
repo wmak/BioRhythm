@@ -35,6 +35,8 @@ const adding = () => St.pending(m => m.type === 'seat' && m.act === 'add').lengt
 // the far row facing away. On a phone held upright the whole view is turned to match.
 export const tableLandscape = true // always; players turn individual seats with ⟳
 export const tableTurned = () => tableLandscape && matchMedia('(orientation: portrait)').matches
+// A computer (mouse and a screen standing up): every seat faces the same way, and ⛶ goes full screen
+export const onDesktop = () => matchMedia('(hover: hover) and (pointer: fine)').matches
 export const layoutKey = () => `biorhythm:layout:${roomCode}`
 export const saveTable = () => {
   touchRoom(roomCode) // this game is in use: keep its saved data (see forgetOldRooms)
@@ -48,12 +50,14 @@ const removing = () => new Set(St.pending(m => m.type === 'seat' && m.act === 'r
 // This table's own seats, as everyone will see them once its changes land
 export const mySeats = () => { const gone = removing(); return Object.fromEntries(tableSeatsOf(selfUserId).filter(t => !gone.has(t.id)).map(t => [t.id, t])) }
 // A seat nobody has used yet: its default name, the starting counters, nothing in the Log (this
-// game's or the one before) and never seen used before (a seat someone tapped stays used, even
+// game's or the one before), no commander damage dealt (removing it would wipe that from
+// everyone's counters) and never seen used before (a seat someone tapped stays used, even
 // through a reset, so it's never handed to a phone or trimmed)
 export function untouched(id) {
   const t = mySeats()[id]
   if (!t || used.has(id)) return false
-  if (!/^Seat \d+$/.test(t.name) || t.life !== tableStart() || t.poison || t.tax?.some(Boolean) || Object.keys(t.cmd ?? {}).length || St.S.log.some(e => e.who === id)) {
+  if (!/^Seat \d+$/.test(t.name) || t.life !== tableStart() || t.poison || t.tax?.some(Boolean) || Object.keys(t.cmd ?? {}).length ||
+      St.S.log.some(e => e.who === id || e.from === id) || Object.values(St.S.players).some(p => Object.hasOwn(p?.cmd ?? {}, id)) || St.dealtPending(id)) {
     used.add(id)
     return false
   }
@@ -83,6 +87,9 @@ export function startTable(code, startLife) {
   seatCount = saved.seatCount ?? (demo ? 0 : null)
   used = new Set(Array.isArray(saved.used) ? saved.used : [])
   screen.orientation?.lock?.('landscape').catch(() => {})
+  // A game this table started that the server hasn't made yet (reloaded before it answered): start it again
+  const made = startLife == null && !St.hasCopy(code) ? St.starting(code) : null
+  if (made) startLife = made.start; else if (startLife != null) St.noteStarting(code, {start: startLife, ledger: false})
   openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), start: startLife, ledger: false})
   $('lobby').hidden = true
   $('game').hidden = true
@@ -122,9 +129,11 @@ export async function leaveTable({leave = true, forget = true} = {}) {
   $('lobby').hidden = false
 }
 
-// Default facing: top row faces away (180°), bottom row faces you, middle rows face the sides
+// Default facing: top row faces away (180°), bottom row faces you, middle rows face the sides.
+// On a computer the screen stands up in front of everyone, so all seats face the same way.
 export const tableGrid = n => ({cols: n <= 2 ? 1 : Math.ceil(n / 2), rows: n <= 2 ? Math.max(n, 1) : 2})
 export function defaultRot(i, n) {
+  if (onDesktop()) return 0
   if (tableLandscape) {
     const {cols, rows} = tableGrid(n)
     return Math.floor(i / cols) === 0 && rows > 1 ? 180 : 0
@@ -413,7 +422,13 @@ $('seats').addEventListener('pointerdown', e => { seatMoreDown = e.target.closes
 window.addEventListener('pointerup', e => {
   const id = seatMoreDown
   seatMoreDown = null
-  if (id && e.target.closest?.('#seats')) openSeatPanel(id)
+  if (!id || !e.target.closest?.('#seats')) return
+  openSeatPanel(id)
+  // The tap's click comes after this and would land on whatever part of the panel is now under
+  // the finger (e.g. "add poison"), so swallow it
+  const eat = ev => { ev.stopPropagation(); ev.preventDefault() }
+  window.addEventListener('click', eat, {capture: true, once: true})
+  setTimeout(() => window.removeEventListener('click', eat, {capture: true}), 500)
 })
 
 // Sideways seats need their width and height swapped so text fits the cell
@@ -478,4 +493,17 @@ bindHold($('seats'), e => {
 $('t-log').onclick = () => { renderHistory(); $('hist-sheet').showModal() }
 $('t-reset').onclick = () => openReset()
 $('t-first').onclick = () => openRng()
-$('t-exit').onclick = () => leaveTable()
+$('t-exit').onclick = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); leaveTable() }
+// Full screen, on a computer only (phones have their own ways, and the header is full there)
+const paintFull = () => {
+  const on = !!document.fullscreenElement
+  $('t-full').textContent = on ? '⤓' : '⛶'
+  $('t-full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen')
+}
+$('t-full').hidden = !(onDesktop() && document.fullscreenEnabled)
+$('t-full').onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  else document.documentElement.requestFullscreen().catch(() => {})
+}
+document.addEventListener('fullscreenchange', paintFull)
+paintFull()

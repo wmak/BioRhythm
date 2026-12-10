@@ -78,6 +78,14 @@ export const SAVE_GAP_MS = 1000
 // A save that failed (the day's rows used up, or the storage briefly unavailable) is tried again
 // after 2 s, then 4, 8… up to 5 minutes; never in a loop. What it held is kept until then.
 export const RETRY_MS = 2000, RETRY_MAX_MS = 5 * 60 * 1000
+// Rows one room may write, whatever its players send: every save spends from this, and a save
+// that isn't stored-first (see CAPS) waits until there's some left. A sender with many targets
+// (a table's seats) can fill several Log chunks between batches, and leaving and joining again
+// over and over asks for a save every second; without this, one room could use up the day's
+// rows. Nothing is refused: changes go out at once and are saved together a little later
+// (phones keep theirs until then). Real play stays well inside it (about 21 rows a minute).
+// Scaled with the room's batch interval (tests batch faster).
+export const ROWS = {burst: 60, perMin: 30}
 const CHUNK = 100 // Log events per saved row…
 // …but never a row longer than this (Cloudflare refuses one over 2 MB): a chunk of long lines (a
 // revert holds every player's counters, up to ~30 kB with 48 players and 16 commanders each) is
@@ -154,6 +162,7 @@ export class RoomCore {
     this.failures = 0 // saves that failed in a row (see RETRY_MS)
     this.retryAt = 0 // no save before this
     this.caps = {} // see CAPS
+    this.rowBudget = null // see ROWS
     // Messages waiting for a save to finish (see hold), or null
     this.held = null
   }
@@ -164,7 +173,7 @@ export class RoomCore {
   // next save: it never stops a message from being answered.
   setMeta(m) {
     this.metaNext = m
-    try { this.store.put('meta', m); this.metaNext = null } catch (err) { this.failed(err) }
+    try { this.store.put('meta', m); this.metaNext = null; this.rowsLeft(); this.rowBudget.left -= 1 } catch (err) { this.failed(err) }
   }
   // Saved by the server before the game server (a plain relay between phones)
   isOld() { const m = this.meta(); return !!m && (m.schema ?? 1) < SCHEMA }
@@ -181,6 +190,7 @@ export class RoomCore {
     const log = this.readLog('log:'), prevLog = this.readLog('prev:')
     this.firstSaved = log[0]?.n ?? null
     if (st.caps && typeof st.caps === 'object') this.caps = st.caps
+    if (!this.rowBudget && Number.isFinite(st.rows?.left) && Number.isFinite(st.rows?.at)) this.rowBudget = {left: st.rows.left, at: st.rows.at}
     this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {},
       prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched})
     if (this.groupMs) this.g.groupMs = this.groupMs
@@ -235,11 +245,23 @@ export class RoomCore {
   release() { const held = this.held; this.held = null; for (const go of held ?? []) go() }
   // Something to do once what's held has gone out (closing a connection after its last message)
   later(fn) { if (this.held) this.held.push(fn); else fn() }
+  // Rows this room may still write now (see ROWS)
+  rowsLeft() {
+    const scale = SAVE_MS / this.saveMs, now = this.now()
+    const b = this.rowBudget ??= {left: ROWS.burst * scale, at: now}
+    b.left = Math.min(ROWS.burst * scale, b.left + Math.max(0, now - b.at) * ROWS.perMin * scale / 60000)
+    b.at = now
+    return b.left
+  }
   // Never throws (it runs from timers too): a failure is retried later, see failed
   save() {
     clearTimeout(this.saveTimer); this.saveTimer = null
     const g = this.g, game = !!g && this.dirty.state
     if (!game && !this.metaNext) { this.release(); return }
+    // Over the room's rows (see ROWS): later, unless something is waiting to be stored first (only
+    // let in while there are rows left, see message)
+    const left = this.held ? 1 : this.rowsLeft()
+    if (left < 1) { this.saveIn((1 - left) * 60000 / (ROWS.perMin * SAVE_MS / this.saveMs)); return }
     this.lastSave = this.now()
     let writes, first
     try {
@@ -248,8 +270,6 @@ export class RoomCore {
       if (game) {
         const s = g.s
         const want = (key, value, text = JSON.stringify(value)) => { if (this.rows.get(key) !== text) writes.set(key, {value, text}) }
-        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps,
-          prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
         // The Log's chunks: the ones that changed (the first one also when a very long Log drops
         // its oldest lines), and none left over from a reset or a trimmed start
         first = s.log[0]?.n ?? null
@@ -257,6 +277,11 @@ export class RoomCore {
         if (first !== this.firstSaved && first !== null) chunks.add(chunkOf(first))
         this.logRows('log:', s.log, this.dirty.all ? null : chunks, want, writes)
         if (this.dirty.prev) this.logRows('prev:', s.prev?.log ?? [], null, want, writes)
+        // (written last, with the rows this save spends already taken from the budget, so a room
+        // waking from hibernation doesn't start with a full one, see ROWS)
+        const rows = {left: this.rowsLeft() - writes.size - 1, at: this.now()}
+        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
+          prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
       }
       const run = () => { for (const [k, w] of writes) { if (w) this.store.put(k, w.value, w.text); else this.store.delete(k) } }
       if (this.store.batch) this.store.batch(run); else run()
@@ -267,6 +292,7 @@ export class RoomCore {
       return
     }
     for (const [k, w] of writes) { if (k === 'meta') this.metaNext = null; else if (w) this.rows.set(k, w.text); else this.rows.delete(k) }
+    this.rowsLeft(); this.rowBudget.left -= writes.size
     this.failures = 0; this.retryAt = 0
     if (game) { this.firstSaved = first; this.dirty = clean() }
     this.release()
@@ -374,12 +400,15 @@ export class RoomCore {
     if (!this.spendUid(uid)) { conn.close(4429, 'too many messages'); return }
     if (!this.load()) { conn.close(4404, 'no such game'); return }
     this.touch()
-    // Too many saves of their own lately (see CAPS): not now (a resend of one already carried
-    // out is still answered as one)
+    // Too many saves of their own lately (see CAPS), or the room's rows spent (see ROWS: a save
+    // stored first writes everything waiting, however many rows): not now (a resend of one
+    // already carried out is still answered as one)
     const cap = CAP_OF[m.type]
-    if (cap && !this.g.done(uid, m.id) && this.cap(cap).left < 1) {
+    if (cap && !this.g.done(uid, m.id) && (this.cap(cap).left < 1 || this.rowsLeft() < 1)) {
       const out = Game.out()
-      if (okId(m.id)) out.acks.push({id: m.id, ok: false, why: 'busy'})
+      // (with when it would be let in, so the phone can say so and send it again then)
+      const retryMs = Math.ceil(Math.max((1 - this.cap(cap).left) * CAPS[cap].everyMs, (1 - this.rowsLeft()) * 60000 / (ROWS.perMin * SAVE_MS / this.saveMs), 0))
+      if (okId(m.id)) out.acks.push({id: m.id, ok: false, why: 'busy', retryMs})
       this.publish(conn, uid, out)
       return
     }
@@ -437,6 +466,9 @@ export class RoomCore {
     if (m.bye) return this.bye(conn, uid, m)
     const nogame = () => { this.send(conn, {type: 'nogame'}); conn.close(4404, 'no such game') }
     const limited = (retryMs, why) => { this.send(conn, {type: 'limited', retryMs: Math.max(0, Math.round(retryMs)), why}); conn.close(4429, 'limited') }
+    // The limits couldn't be checked (the limiter failed): closed, so the phone tries again
+    // shortly, rather than left waiting for an answer that never comes
+    const unsure = err => { console.warn('limits not checked', err?.message); conn.close(1013, 'try again later') }
     const code = this.code ?? conn.meta?.code
     if (code && code.length !== CODE_LEN) return nogame()
     // A game saved before the game server: it starts fresh (as if it had never been)
@@ -452,7 +484,8 @@ export class RoomCore {
     let struck = false
     if (!member) {
       struck = this.load() ? !!(m.create && !m.resume) : true
-      const block = struck ? await this.gate.strike(conn) : await this.gate.blocked(conn)
+      let block
+      try { block = struck ? await this.gate.strike(conn) : await this.gate.blocked(conn) } catch (err) { return unsure(err) }
       if (block) return limited(block.retryMs, block.why ?? 'guesses')
       meta = this.meta() // the room may have changed while the limiter answered
     }
@@ -467,7 +500,8 @@ export class RoomCore {
       // phone brings back few games; a script setting resume mustn't skip the limit on guesses).
       if (!m.create && !struck) this.gate.strike(conn)?.catch?.(() => {})
       if (!m.create && !m.resume) return nogame()
-      const wait = await this.gate.create(conn)
+      let wait
+      try { wait = await this.gate.create(conn) } catch (err) { return unsure(err) }
       if (wait) return limited(wait.retryMs, 'creates')
       if (!this.load()) {
         this.g = m.resume && m.seed ? Game.fromSeed(m.seed, now) : Game.create({id: now, start: m.start, ledger: m.ledger, now})
@@ -481,11 +515,11 @@ export class RoomCore {
       this.send(conn, {type: 'taken'}); conn.close(4409, 'code in use'); return
     } else if (newcomer && this.cap('join').left < 1) {
       return limited((1 - this.cap('join').left) * CAPS.join.everyMs, 'joins')
-    } else if (m.resume && this.newerCopy(m.seed) && this.cap('rewind').left >= 1) {
+    } else if (m.resume && this.newerCopy(m.seed) && this.cap('rewind').left >= 1 && this.rowsLeft() >= 1) {
       // Brought back from one phone's copy and nothing has happened since: a newer copy wins.
       // Players the room had that the copy hasn't stay. Everyone connected gets the whole game
-      // again, once it's stored (a save of its own, so it counts as a reset, see CAPS; past the
-      // cap the phone simply joins the game as it is).
+      // again, once it's stored (a save of its own, so it counts as a reset, see CAPS, and needs
+      // the room's rows, see ROWS; past either the phone simply joins the game as it is).
       this.cap('rewind').left -= 1
       this.g = Game.fromSeed(m.seed, now, this.g.players)
       if (this.groupMs) this.g.groupMs = this.groupMs
@@ -543,7 +577,8 @@ export class RoomCore {
     const code = this.code ?? conn.meta?.code
     if (code && code.length !== CODE_LEN) return done()
     if (!this.meta()?.members?.includes(uid)) {
-      const block = await this.gate.blocked(conn)
+      let block
+      try { block = await this.gate.blocked(conn) } catch (err) { console.warn('limits not checked', err?.message); conn.close(1013, 'try again later'); return }
       if (block) { this.send(conn, {type: 'limited', retryMs: Math.max(0, Math.round(block.retryMs)), why: block.why ?? 'guesses'}); conn.close(4429, 'limited'); return }
     }
     if (this.isOld() || !this.load() || !this.g.player(uid)) return done()

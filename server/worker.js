@@ -117,18 +117,53 @@ export class Room extends DurableObject {
     const [client, server] = Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment({net: req.headers.get('X-Client-Net') || 'unknown', code: req.headers.get('X-Room-Code') || null, at: Date.now()})
-    await this.schedule()
+    this.helloCheck()
     return new Response(null, {status: 101, webSocket: client})
   }
-  async webSocketMessage(ws, msg) { await this.run(() => this.core.message(this.conn(ws), msg)); await this.reap() }
+  async webSocketMessage(ws, msg) {
+    const was = !!(ws.deserializeAttachment() ?? {}).uid
+    await this.run(() => this.core.message(this.conn(ws), msg))
+    // In the game now (its hello was let in): the room sweeps for dead phones from now on
+    if (!was && (ws.deserializeAttachment() ?? {}).uid) await this.schedule()
+    await this.reap()
+  }
   async webSocketClose(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
   async webSocketError(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
 
-  // The next alarm: soon after a connection that hasn't said hello yet opened (to close it if it
-  // never does), every SWEEP_MS while phones are in the room (to notice dead ones), else when the
-  // room expires. A room nobody ever got into needs no alarm (see alarm). Each setAlarm is billed
-  // as a row written, so an alarm already due by then isn't set again, and a new connection to a
-  // room already sweeping waits for that sweep (within SWEEP_MS) rather than one of its own.
+  // A connection that hasn't said hello yet is closed if it doesn't within HELLO_MS: by a timer
+  // in memory, not the alarm. Setting an alarm is billed as a row written, and a stranger's
+  // connection (anyone can open one, to any code) mustn't cost a row before any limit applies.
+  // The timer keeps the room awake that long (it would stay awake about that long anyway). A room
+  // left with no game and nobody in it is deleted, as the alarm would.
+  helloCheck() {
+    if (this.helloTimer) return
+    const now = Date.now()
+    let due = Infinity
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() ?? {}
+      // (past its deadline: already closed, see reap, maybe still waiting for the other end)
+      if (!a.uid && now - (a.at ?? 0) < HELLO_MS - 1000) due = Math.min(due, (a.at ?? now) + HELLO_MS)
+    }
+    if (due === Infinity) return
+    this.helloTimer = setTimeout(async () => {
+      this.helloTimer = null
+      await this.reap(true)
+      this.helloCheck()
+      // (after any hello still being answered: it may make the game)
+      await this.run(async () => {
+        const now = Date.now()
+        const open = this.ctx.getWebSockets().some(ws => { const a = ws.deserializeAttachment() ?? {}; return a.uid || now - (a.at ?? 0) < HELLO_MS - 1000 })
+        if (open || this.helloTimer || !this.ready || this.core.meta()) return
+        this.core.discard()
+        try { await this.ctx.storage.deleteAll(); this.ready = false } catch (err) { console.warn('room not deleted', err?.message) }
+      })
+    }, Math.max(0, due - now))
+  }
+  // The next alarm: every SWEEP_MS while phones are in the room (to notice dead ones), else when
+  // the room expires. A room nobody ever got into needs no alarm (see alarm). Each setAlarm is
+  // billed as a row written, so an alarm already due by then isn't set again, and a new
+  // connection to a room already sweeping waits for that sweep (within SWEEP_MS) rather than one
+  // of its own. Connections that haven't said hello have a timer of their own (helloCheck).
   // Never throws: a refused write leaves the alarm as it was.
   async schedule(fromAlarm = false) {
     try {
@@ -136,15 +171,14 @@ export class Room extends DurableObject {
       let want = Infinity
       for (const ws of this.ctx.getWebSockets()) {
         const a = ws.deserializeAttachment() ?? {}
-        // Past its hello deadline: already closed (see reap), maybe still waiting for the other
-        // end's close. Counting it would set an alarm in the past, again and again.
-        if (!a.uid && now - (a.at ?? 0) >= HELLO_MS - 1000) continue
-        want = Math.min(want, a.uid ? now + SWEEP_MS : (a.at ?? now) + HELLO_MS)
+        if (a.uid) want = Math.min(want, now + SWEEP_MS)
       }
       if (want === Infinity) {
         const meta = this.core.meta()
         if (!meta) return
-        want = (meta.active ?? now) + ROOM_TTL_MS
+        // (never in the past: an expired room kept by a connection yet to say hello would have its
+        // alarm run again at once, again and again, until that connection is closed)
+        want = Math.max((meta.active ?? now) + ROOM_TTL_MS, now + HELLO_MS)
       }
       // Never push a nearer alarm back: phones that keep reconnecting mustn't put the sweep off forever
       const cur = fromAlarm ? null : await this.ctx.storage.getAlarm()
@@ -204,7 +238,7 @@ export class Limiter extends DurableObject {
     if (s.blockedUntil > now) return s.blockedUntil - now
     s.fails = s.fails.filter(t => now - t < GUESS_WINDOW_MS)
     s.fails.push(now)
-    if (s.fails.length >= GUESSES) { s.blockedUntil = now + BLOCK_MS; s.fails = []; await this.ctx.storage.put('s', s) }
+    if (s.fails.length >= GUESSES) { s.blockedUntil = now + BLOCK_MS; s.fails = []; await this.save(s) }
     return 0
   }
   // A new game: 0 if this network may start one (and counts it), else how long until it may
@@ -213,7 +247,10 @@ export class Limiter extends DurableObject {
     s.creates = s.creates.filter(t => now - t < CREATE_WINDOW_MS)
     if (s.creates.length >= CREATES) return s.creates[0] + CREATE_WINDOW_MS - now
     s.creates.push(now)
-    await this.ctx.storage.put('s', s)
+    await this.save(s)
     return 0
   }
+  // A write that fails (the day's rows used up) leaves the counts in memory, where they still
+  // hold while the limiter is loaded: the answer must still come, or the phone would wait on it
+  async save(s) { try { await this.ctx.storage.put('s', s) } catch (err) { console.warn('limits not saved', err?.message) } }
 }

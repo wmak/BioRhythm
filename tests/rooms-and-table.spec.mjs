@@ -153,8 +153,10 @@ test("a phone next to a table sees its seats: status, message and commander dama
   await patSeat.locator('.seat-more').click()
   const chip = t.locator('#seat-panel-cmd .cmd-chip').last()
   const seatName = await chip.getAttribute('data-name')
+  // The panel may be turned (a seat facing away on a phone table) or not (on a computer, every
+  // seat faces the same way): tap the side that adds
   await tapHalf(chip, 'right', 3)
-  await tapHalf(chip, 'left', 3) // the panel may be turned; one side adds, the other can't go below 0
+  if (await chip.locator('.cmd-chip-val').textContent() === '0') await tapHalf(chip, 'left', 3)
   const tile = p.locator('#me-cmdbox .cmd-cell', {has: p.locator('.cmd-cell-name', {hasText: seatName})}).locator('.cmd-chip-val')
   await expect(tile).toHaveText('3', {timeout: 8000})
   await expect(myLife(p)).toHaveText('35')

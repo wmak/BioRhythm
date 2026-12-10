@@ -3,7 +3,7 @@ import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark} from './dice.js'
 import {$, CMD_LETHAL, POISON_LETHAL, artBg, store} from './env.js'
 import {bindHold, tileTap} from './input.js'
-import {openRevert, rollText, tapRows} from './log.js'
+import {openRevert, renderLastLog, rollText, tapRows} from './log.js'
 import {allPlayers, allTableSeats, artOf, cmdArt, cmdLabel, currentEpoch, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
 import {myArt} from './prefs.js'
 import * as St from './store.js'
@@ -268,6 +268,38 @@ export function beep() {
   } catch {}
 }
 
+// A soft two-note chime when someone else changes my life, commander damage or poison (off unless
+// turned on in the Menu). A hold sends a change every step, so at most one chime a second and a half.
+export let changeSound = store.get('biorhythm:changeSound', false)
+export function setChangeSound(on) {
+  changeSound = on
+  store.set('biorhythm:changeSound', on)
+  if (on) chime() // a sample (and the tap that turned it on lets the page make sound)
+}
+let chimedAt = 0
+export function changedByOther() {
+  if (!changeSound || Date.now() - chimedAt < 1500) return
+  chimedAt = Date.now()
+  chime()
+}
+function chime() {
+  try {
+    const ctx = audioCtx || (audioCtx = new (window.AudioContext || window.webkitAudioContext)())
+    ctx.resume?.()
+    for (const [i, f] of [660, 990].entries()) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + i * 0.12
+      o.type = 'sine'
+      o.frequency.value = f
+      g.gain.setValueAtTime(0.0001, at)
+      g.gain.exponentialRampToValueAtTime(0.18, at + 0.015)
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.25)
+      o.connect(g).connect(ctx.destination)
+      o.start(at)
+      o.stop(at + 0.27)
+    }
+  } catch {}
+}
+
 // Tap = ±1, hold = ±5 repeating. pick(e) returns a function to apply n, or null to ignore.
 // Listens on window for the release so it still stops if the element re-renders mid-hold.
 bindHold($('tap-minus'), () => n => changeLife(-n))
@@ -359,6 +391,7 @@ export function renderOthers() {
   if (firstMark) applyFirstMarks()
   updatePoisonFlag()
   renderDealt()
+  renderLastLog()
 }
 
 // ---------- My commander damage, dealt to others ----------

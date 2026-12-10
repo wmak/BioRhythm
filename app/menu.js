@@ -3,7 +3,8 @@ import qrcode from '../vendor/qrcode.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
-import {connectionState} from './player.js'
+import {lastLogOn, setLastLogOn} from './log.js'
+import {changeSound, connectionState, setChangeSound} from './player.js'
 import {allPlayers, allTableSeats, isTable, playerRec, tableSeatsOf} from './peers.js'
 import * as St from './store.js'
 import {leaveGame, me, removePlayer, resetGame, room, roomCode, roomUrl, selfUserId, setMode} from './sync.js'
@@ -159,8 +160,23 @@ $('menu').onclick = () => {
   const crowd = Object.keys(allPlayers()).length + allTableSeats().length + 1 > 2 && !me?.ledger
   $('mode-menu').hidden = $('mode-menu-label').hidden = crowd
   paintPartners()
+  paintLastLog()
   $('menu-sheet').showModal()
 }
+// Switches: the newest Log line under My Commander's Damage (not in 1v1, which has no such card),
+// and a sound when someone else changes my life, commander damage or poison (off at first)
+const paintToggle = (id, on) => {
+  $(id).classList.toggle('on', on)
+  $(id).setAttribute('aria-pressed', String(on))
+  $(id + '-label').textContent = on ? 'On' : 'Off'
+}
+const paintLastLog = () => {
+  $('menu-last-log').hidden = !!me?.ledger
+  paintToggle('menu-last-log', lastLogOn)
+  paintToggle('menu-sound', changeSound)
+}
+$('menu-last-log').onclick = () => { setLastLogOn(!lastLogOn); paintLastLog() }
+$('menu-sound').onclick = () => { setChangeSound(!changeSound); paintLastLog() }
 $('reset').onclick = () => {
   resetGame(resetLife)
   $('reset-sheet').close()

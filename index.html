@@ -102,6 +102,8 @@
       <button id="dealt-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">⚔ My Commander's Damage</span><span class="chev" aria-hidden="true">▾</span></button>
       <div id="dealt-grid" class="me-cmdbox dealt-grid"></div>
     </section>
+    <!-- The newest Log line (tap for the whole Log); hidden from the Menu -->
+    <button id="last-log" class="last-log" aria-label="Latest change, open the Log" hidden></button>
 
     <section id="others" class="others"></section>
 
@@ -188,6 +190,7 @@
       <button id="t-log" class="icon-btn text-btn">Log</button>
       <button id="t-first" class="icon-btn" aria-label="Random first player"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
       <button id="t-reset" class="icon-btn" aria-label="Reset game">↺</button>
+      <button id="t-full" class="icon-btn" aria-label="Full screen" hidden>⛶</button>
       <button id="t-exit" class="icon-btn text-btn" aria-label="Stop table display">Exit</button>
     </header>
     <div class="arrange-toast" id="t-hint" hidden>Tap two seats to swap · ⟳ turns · ✎ renames</div>
@@ -326,6 +329,11 @@
     <button id="menu-break" class="big"><span id="menu-break-label">Take a break</span><small id="menu-break-sub">Others can call you back once</small></button>
     <button id="leave" class="big">Leave game<small>Stop playing in this game on this phone</small></button>
     <button id="menu-reset" class="big danger">Reset game<small>Everyone back to the starting life</small></button>
+    <!-- Two switches on one row (the menu must fit a small phone without scrolling) -->
+    <div class="seg toggles">
+      <button id="menu-last-log" aria-pressed="true" aria-label="Show the newest Log line under My Commander's Damage">Log line: <span id="menu-last-log-label">On</span></button>
+      <button id="menu-sound" aria-pressed="false" aria-label="Play a sound when someone else changes your life, commander damage or poison">Sound: <span id="menu-sound-label">Off</span></button>
+    </div>
     <button id="close-menu" class="primary">Close</button>
   </dialog>
 

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, wait} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, wait, openCreate} from './helpers.mjs'
 
 test('dice, random opponent and random player show the same result everywhere', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), t = await phone(browser, 'Table', {width: 844, height: 390})
@@ -55,6 +55,32 @@ test('table: stays a table after reload, local seats count, edits go through pho
   await expect(t.locator('#table')).toBeVisible()
   await expect(t.locator('#game')).toBeHidden()
   await expect.poll(names).toBe(seating)
+})
+
+test('table: a finger tapping ⚔ ☠ opens the panel without pressing what lands under it', async ({browser}) => {
+  // Landscape phone with 5 seats: "add poison" sits right where the first seat's ⚔ ☠ was
+  const context = await browser.newContext({viewport: {width: 800, height: 360}, hasTouch: true, reducedMotion: 'reduce'})
+  await context.addInitScript(() => localStorage.setItem('biorhythm:name', JSON.stringify('Table')))
+  const t = await context.newPage()
+  t.on('pageerror', err => { throw err })
+  await t.goto('/?testroom')
+  await openCreate(t)
+  await t.locator('#create-table').click()
+  await expect(t.locator('#table')).toBeVisible()
+  await t.locator('#share-sheet .sheet-x').click()
+  await t.locator('#t-seats').click()
+  await t.locator('#t-seat-plus').click()
+  await t.locator('#t-seats').click()
+  await expect(t.locator('#seats .seat')).toHaveCount(5)
+  await t.locator('#seats .seat-more').first().tap()
+  await expect(t.locator('#seat-overlay')).toBeVisible()
+  await wait(t, 300)
+  await expect(t.locator('#seat-poison-v')).toHaveText('0')
+  await expect(t.locator('#seat-poison-start')).toBeVisible()
+  // The panel still works for a real tap afterwards
+  await t.locator('#seat-poison-start').tap()
+  await expect(t.locator('#seat-poison-v')).toHaveText('1')
+  await context.close()
 })
 
 for (const [w, h] of [[360, 740], [390, 844]]) {

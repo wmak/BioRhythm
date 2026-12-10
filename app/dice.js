@@ -16,6 +16,7 @@ export function openRng() {
 export function rollDie(sides) {
   St.control({type: 'roll', sides})
   $('rng-sheet').close()
+  showWait()
 }
 // Everyone at the table, including me and the table's own seats (players without a phone)
 export function everyone() {
@@ -28,7 +29,38 @@ export function everyone() {
 export function pickPlayer(mode, asker) {
   St.control({type: 'pick', mode, ...(asker ? {asker: asker.id} : {})})
   $('rng-sheet').close()
+  showWait()
 }
+// Too many rolls (or resets, reverts) at once: the server lets in one every few seconds, and my
+// phone sends it again then. Said on screen, with how long, rather than nothing happening (a
+// press meanwhile is the same roll, the die chosen last).
+const WAIT_WHAT = {reset: 'New game', revert: 'Going back', restore: 'Undo new game', pick: 'Random player'}
+function showWait() {
+  const w = St.heldBack()
+  if (!w) return
+  const box = $('roll-show')
+  clearInterval(showRoll.spin); clearTimeout(showRoll.stop); clearTimeout(showRoll.timer); clearInterval(showWait.tick)
+  $('roll-what').textContent = w.type === 'roll' ? (w.sides === 2 ? 'Coin' : `d${w.sides}`) : WAIT_WHAT[w.type] ?? ''
+  $('roll-v').textContent = '…'
+  box.hidden = false
+  box.classList.remove('done')
+  box.dataset.wait = '1'
+  const paint = () => {
+    const now = St.heldBack()
+    if (box.dataset.wait !== '1') { clearInterval(showWait.tick); return }
+    if (!now) {
+      // Gone again: its result replaces this when it lands (else this goes by itself)
+      clearInterval(showWait.tick)
+      $('roll-by').textContent = ''
+      showRoll.timer = setTimeout(() => { if (box.dataset.wait === '1') { box.hidden = true; delete box.dataset.wait } }, ms(3200))
+      return
+    }
+    $('roll-by').textContent = `Too many at once · goes in ${Math.ceil(now.inMs / 1000)} s`
+  }
+  paint()
+  showWait.tick = setInterval(paint, 250)
+}
+St.onChange(what => { if (what === 'busy') showWait() })
 // "Random opponent": first say who's asking (my own name is already chosen on my phone)
 export let rngAsker = null
 export function openWho() {
@@ -72,6 +104,7 @@ export function showNews() {
 }
 export function showRoll(roll) {
   const box = $('roll-show'), v = $('roll-v')
+  delete box.dataset.wait
   $('roll-what').textContent = roll.sides === 2 ? 'Coin' : `d${roll.sides}`
   $('roll-by').textContent = roll.by
   box.hidden = false
@@ -81,7 +114,8 @@ export function showRoll(roll) {
   showRoll.spin = setInterval(() => {
     v.textContent = roll.sides === 2 ? (k++ % 2 ? 'Heads' : 'Tails') : 1 + rand(roll.sides)
   }, 70)
-  setTimeout(() => {
+  clearTimeout(showRoll.stop)
+  showRoll.stop = setTimeout(() => {
     clearInterval(showRoll.spin)
     v.textContent = roll.result
     box.classList.add('done')
@@ -89,7 +123,7 @@ export function showRoll(roll) {
   }, ms(650))
   showRoll.timer = setTimeout(() => { box.hidden = true }, ms(3200))
 }
-$('roll-show').onclick = () => { $('roll-show').hidden = true }
+$('roll-show').onclick = () => { $('roll-show').hidden = true; delete $('roll-show').dataset.wait }
 for (const b of document.querySelectorAll('#rng-dice button[data-sides]')) b.onclick = () => rollDie(+b.dataset.sides)
 // On a phone the asker is me, so it picks straight away; only the table asks "Who's asking?"
 $('rng-opp').onclick = () => tableMode ? openWho() : pickPlayer('opp', {id: selfUserId, name: me?.name})
@@ -126,6 +160,7 @@ export function showFirst(first) {
   // The winner has no card on this screen (e.g. a seat kept on the table): call it out instead
   if (!firstEl(first.id)) {
     const box = $('roll-show')
+    delete box.dataset.wait
     $('roll-what').textContent = first.mode === 'opp' ? `Random opponent for ${first.asker}` : 'Random player'
     $('roll-v').textContent = first.name
     $('roll-v').style.color = first.color || ''

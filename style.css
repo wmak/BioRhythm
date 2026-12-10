@@ -88,14 +88,16 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .who { display: flex; align-items: center; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .who:last-child { border-bottom: none; }
 .who::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
-.who-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-st { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* A long status (a table's seat names) gives way first, cut short, so the name and Remove stay on screen */
+.who-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-st { flex: 0 3 auto; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who.off .who-n, .who.off::before { opacity: .5; }
-.who-rm { min-height: 0; height: auto; padding: 4px 12px; font-size: 13px; line-height: 1.4; color: var(--danger); border-color: var(--danger); background: none; border-radius: 999px; }
+.who-rm { flex: none; min-height: 0; height: auto; padding: 4px 12px; font-size: 13px; line-height: 1.4; color: var(--danger); border-color: var(--danger); background: none; border-radius: 999px; }
 
 .seg { display: flex; gap: 8px; }
 .seg button { flex: 1; font-size: 20px; font-weight: 700; }
 .seg button.on { border-color: var(--accent); color: var(--accent); }
+.seg.toggles button { font-size: 17px; white-space: nowrap; }
 
 /* ---------- Game ---------- */
 #game {
@@ -658,7 +660,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .seat-overlay { position: fixed; inset: 0; z-index: 60; background: #000; }
 .seat-panel {
   position: absolute; left: 50%; top: 50%; padding: 16px; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 10px; justify-content: center;
+  display: flex; flex-direction: column; gap: 10px; justify-content: safe center; /* safe: too tall → starts at the top and scrolls, ✕ stays reachable */
 }
 .seat-panel-top { display: flex; align-items: center; justify-content: space-between; }
 .seat-panel-name { font-size: 26px; font-weight: 800; }
@@ -847,6 +849,15 @@ body.poison-on .poison-start { display: none; }
 .dealt .cmd-cell.partners .cmd-cell-name { grid-column: 1 / -1; }
 .dealt .cmd-chip { min-height: 40px; }
 .dealt-n { margin-left: 14px; font-variant-numeric: tabular-nums; }
+/* The newest Log line, under My Commander's Damage: one line, cut short with … */
+.last-log { display: flex; align-items: baseline; gap: 8px; margin: -2px 8px 6px; padding: 6px 10px; min-height: 0; border: 0; border-left: 4px solid var(--c, var(--muted)); border-radius: 8px; background: rgba(255,255,255,.04); color: inherit; font: inherit; text-align: left; flex: none; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.last-log[hidden] { display: none; }
+.last-log:active { background: rgba(255,255,255,.08); }
+.last-log-main { font-size: 14px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.last-log-main b { font-variant-numeric: tabular-nums; }
+.last-log-sub { font-size: 12px; color: var(--muted); flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.last-log.undone { opacity: .45; }
+.last-log.undone .last-log-main { text-decoration: line-through; }
 .cmd-chip-lbl { position: absolute; top: 3px; left: 0; right: 0; text-align: center; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 14px; pointer-events: none; }
 .cmd-chip:has(.cmd-chip-lbl) .cmd-chip-val { margin-top: 10px; }
 .me-counters .ctr.tax .ctr-v > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -914,7 +925,9 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 
 /* My own life is never squeezed out: on a short phone the open counters card scrolls instead */
 #game .me { min-height: 104px; }
-#game .me-extra:not(.collapsed) { flex: 0 1 auto; min-height: 44px; overflow-y: auto; overscroll-behavior: contain; }
+/* ...but never below its header plus one full row (poison and tax), the smallest it ever is,
+   so the counters stay reachable; on a phone turned sideways the page scrolls instead */
+#game .me-extra:not(.collapsed) { flex: 0 1 auto; min-height: 122px; overflow-y: auto; overscroll-behavior: contain; }
 #game .me-extra > * { flex-shrink: 0; }
 
 /* Small controls keep their look but get a finger-sized touch area */
@@ -1065,7 +1078,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 
 /* Short phones: the counters card's spacing tightens a little before it has to scroll */
 @media (orientation: portrait) and (max-height: 700px) {
-  #game .me-extra:not(.collapsed) { padding: 6px; gap: 6px; }
+  #game .me-extra:not(.collapsed) { padding: 6px; gap: 6px; min-height: 110px; }
   #game .me-extra .extra-toggle { min-height: 30px; }
   #game .me-extra .me-counters { gap: 6px; }
 }

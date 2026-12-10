@@ -138,9 +138,30 @@ const copy = c => JSON.parse(JSON.stringify(c))
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // Which events a later revert went back past (shown greyed out in the Log)
+// The Log doesn't list poison and tax lines (nor offer rolls to go back to): going back to just
+// after a line keeps those made right after it, up to the next line it does offer
+function through(log, to) {
+  let k = log.findIndex(e => e.n === to)
+  if (k < 0) return to
+  while (k + 1 < log.length && ['p', 't', 'x'].includes(log[k + 1].k)) k++
+  return log[k].n
+}
+// A revert puts back the game as it was just after its target, greyed lines included: those it
+// went back past are undone, and a line undone before but at or before the target (reverted
+// forward to) isn't any more, unless it was already undone just after the target.
 export function undoneSet(log) {
-  const out = new Set()
-  for (const v of log) if (v.k === 'v') for (const e of log) if (e.n > v.to && e.n < v.n) out.add(e.n)
+  const targets = new Set(log.filter(e => e.k === 'v').map(e => e.to))
+  if (!targets.size) return new Set()
+  let out = new Set()
+  const after = new Map() // target -> what was undone just after it
+  for (const e of log) {
+    for (const t of targets) if (!after.has(t) && t < e.n) after.set(t, new Set(out))
+    if (e.k === 'v') {
+      const was = after.get(e.to) ?? new Set()
+      out = new Set([...was, ...log.filter(x => x.n > e.to && x.n < e.n).map(x => x.n)])
+    }
+    for (const t of targets) if (t === e.n) after.set(t, new Set(out))
+  }
   return out
 }
 
@@ -230,6 +251,7 @@ export class Game {
       delete this.players[k]
       if (own(this.s.ids, k)) delete this.s.ids[k]
       if (own(this.s.rew, k)) delete this.s.rew[k]
+      if (this.s.floor?.s && own(this.s.floor.s, k)) delete this.s.floor.s[k]
       out.removed.push(k)
     }
     // (a new cmd object: the old one may also be a Log record's, which must keep what it was)
@@ -276,7 +298,7 @@ export class Game {
         case 'profile': res = isObj(msg.profile) ? (Object.assign(me, cleanProfile(msg.profile, me.kind)), out.players.add(uid), true) : 'invalid'; break
         case 'break': res = this.setBreak(uid, !!msg.on, now, out); break
         case 'call': res = this.call(uid, msg.to, out); break
-        case 'reset': res = this.rewindOp(uid, id, () => this.reset(uid, msg.start, now, out), out); break
+        case 'reset': res = this.rewindOp(uid, id, () => this.reset(uid, msg.start, now, out, msg.base), out); break
         case 'revert': res = this.rewindOp(uid, id, () => this.revert(uid, msg.to, now, out), out); break
         case 'restore': res = this.rewindOp(uid, id, () => this.restore(uid, msg.to, now, out), out); break
         case 'mode': this.game.ledger = !!msg.ledger; out.game = true; res = true; break
@@ -357,6 +379,8 @@ export class Game {
     const b = this.budgets.get(key) ?? {left: BUDGET, at: now}
     b.left = Math.min(BUDGET, b.left + (now - b.at) * BUDGET / BUDGET_MS)
     b.at = now
+    // (senders and targets whose budget is full again need no entry: seats come and go)
+    if (this.budgets.size > 1000) for (const [k, v] of this.budgets) if (Math.min(BUDGET, v.left + (now - v.at) * BUDGET / BUDGET_MS) >= BUDGET) this.budgets.delete(k)
     this.budgets.set(key, b)
     if (b.left < 1) return false
     b.left -= 1
@@ -405,7 +429,8 @@ export class Game {
     const drop = this.log.splice(0, cut)
     const floor = this.s.floor ?? {n: 0, s: {}}
     for (const e of drop) {
-      for (const [id, c] of Object.entries(e.s ?? {})) if (!(e.n <= (this.player(id)?.joined ?? -1))) floor.s[id] = this.fresher(copy(c), e.n)
+      // (none for a player no longer in the game: forgotten, they'd start afresh if they came back)
+      for (const [id, c] of Object.entries(e.s ?? {})) if (this.player(id) && !(e.n <= (this.player(id).joined ?? -1))) floor.s[id] = this.fresher(copy(c), e.n)
       floor.n = e.n
     }
     this.s.floor = floor
@@ -456,7 +481,11 @@ export class Game {
     if (ok) out.store = true
     return ok ? true : 'invalid'
   }
-  reset(uid, start, now, out) {
+  // base: the game the reset was pressed in (as a change's base). Pressed before a reset, revert or
+  // restore it hadn't heard of (offline a while, or two players at once), it's refused: it would
+  // wipe a game nobody meant to reset.
+  reset(uid, start, now, out, base) {
+    if (base != null && this.baseOf(uid, base) < this.game.rewind) return false
     start = okLife(start) ? start : this.game.start
     this.s.prev = {id: this.game.id, start: this.game.start, log: this.log, floor: this.s.floor}
     const n = ++this.game.seq
@@ -475,6 +504,7 @@ export class Game {
     const first = this.log.find(e => !e.old)?.n ?? 0
     if (!Number.isInteger(to) || to < first || to > this.game.seq || (this.s.floor && to < this.s.floor.n)) return false
     const target = this.log.find(e => e.n === to)
+    to = through(this.log, to)
     const state = this.stateAt(this.log, this.s.floor, this.game.start, to)
     // The revert's line keeps only the records it changed: for anyone else, their record from
     // before it still holds (and 48 players' records on every revert would fill memory)
@@ -494,6 +524,7 @@ export class Game {
     const prev = this.s.prev
     const target = prev && Number.isInteger(to) ? prev.log.find(e => e.n === to) : null
     if (!target || target.old) return false
+    to = through(prev.log, to)
     const state = this.stateAt(prev.log, prev.floor, prev.start, to)
     // The game being replaced becomes the one a reset can be undone to
     this.s.prev = {id: this.game.id, start: this.game.start, log: this.log, floor: this.s.floor}
@@ -646,8 +677,10 @@ export class Game {
     // gone back to. The new game's first line holds everyone's counters as the copy had them, so
     // a revert to it (or later) puts back those, not the starting life.
     const seen = new Set()
+    // (only lines near the copy's end: the Log is saved 100 numbers to a row, so lines spread over
+    // many numbers would each cost a row of their own)
     const old = (Array.isArray(seed.log) ? seed.log.slice(-SEED_LOG) : []).map(e => cleanOldEvent(e, seq))
-      .filter(e => e && !seen.has(e.n) && seen.add(e.n)).sort((a, b) => a.n - b.n)
+      .filter(e => e && e.n > seq - 2 * SEED_LOG && !seen.has(e.n) && seen.add(e.n)).sort((a, b) => a.n - b.n)
     const s = {}
     for (const [id, p] of Object.entries(game.players)) s[id] = copy(countersOf(p))
     game.s.log = [...old, {n: seq + 1, at: now, k: 'r', by: '', bn: '', d: 0, af: start, back: 1, s}]

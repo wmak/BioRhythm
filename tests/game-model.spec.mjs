@@ -63,6 +63,26 @@ test('a revert puts everyone back exactly as they were just after that line, and
   expect(send(g, 'cat', {type: 'revert', id: 'rv2', to: g.game.seq + 5}).acks[0]).toMatchObject({ok: false})
 })
 
+test('going back too far, then forward again to a greyed line: the lines up to it are no longer greyed', () => {
+  const g = newGame()
+  ops(g, 'ann', [op('ann', -1)], T0)
+  const first = g.game.seq
+  ops(g, 'ann', [op('ann', -2)], T0 + 5000)
+  ops(g, 'ann', [op('ann', -3)], T0 + 10000)
+  const last = g.game.seq
+  send(g, 'ann', {type: 'revert', id: 'rv1', to: first}, T0 + 15000)
+  expect(life(g, 'ann')).toBe(39)
+  const back = g.game.seq
+  expect([...undoneSet(g.log)]).toEqual(g.log.filter(e => e.n > first && e.n < back).map(e => e.n))
+  send(g, 'ann', {type: 'revert', id: 'rv2', to: last}, T0 + 20000)
+  expect(life(g, 'ann')).toBe(34)
+  // Only the first revert, gone back past, is undone now
+  expect([...undoneSet(g.log)]).toEqual([back])
+  // And back again to before it: as it was after the first line, the -2 and -3 undone once more
+  send(g, 'ann', {type: 'revert', id: 'rv3', to: first}, T0 + 25000)
+  expect([...undoneSet(g.log)].sort((a, b) => a - b)).toEqual(g.log.filter(e => e.n > first && e.n < g.game.seq).map(e => e.n))
+})
+
 test('a change made before a reset or revert is dropped; my own taps right after mine count', () => {
   const g = newGame()
   const base = g.game.rewind
