@@ -42,10 +42,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // url: the server's address (ws://… or wss://…), without the room
 // code: the game code. create: this phone is starting the game (only creating makes a room).
+// resume: this phone has a saved game for this code: if the server has deleted it (a day after
+// its last use), it is made again rather than refused, so the game comes back for its players.
 // speed: tests run timers this many times faster. test: the test hooks above.
-// onRoomError(kind): 'nogame' (nobody created this code), 'taken' (the code is in use) or
-// 'outdated' (this phone's code is too old for the server: refresh)
-export function joinServerRoom({url, code, create = false, speed = 1, test = false, onRoomError}) {
+// onRoomError(kind, info): 'nogame' (nobody created this code), 'taken' (the code is in use),
+// 'outdated' (this phone's code is too old for the server: refresh), 'kicked' (another player
+// took this one out of the game; it can join again) or 'limited' (too many wrong codes or new
+// games from this network; info is {retryMs, why: 'guesses' | 'creates'})
+export function joinServerRoom({url, code, create = false, resume = false, speed = 1, test = false, onRoomError}) {
   const q = new URLSearchParams(location.search)
   const secret = mySecret()
   let testUid = null
@@ -63,7 +67,8 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
   const joinCbs = [], leaveCbs = [], errorCbs = []
   const states = {}, userStates = {}, actions = {}
   const waiting = new Map() // request id -> resolve
-  let ws = null, open = false, closed = false, creating = create
+  let ws = null, open = false, closed = false, creating = create, resuming = resume && !create
+  let welcomed = false // the server has said the game exists (at least once)
   let tries = 0, retryTimer = null, lastHeard = 0, offline = false, lostTimer = null
   const LOST_MS = 2000 / speed, WAKE_MS = 4000 / speed
   let wakeTimer = null
@@ -92,7 +97,7 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
       open = true
       lastHeard = Date.now()
       const pv = test && q.get('pv') !== null ? +q.get('pv') : PROTOCOL_VERSION // tests: ?pv= plays an older phone
-      sock.send(JSON.stringify({type: 'hello', pv, secret, create: creating, ...(testUid ? {uid: testUid} : {})}))
+      sock.send(JSON.stringify({type: 'hello', pv, secret, create: creating, ...(resuming ? {resume: true} : {}), ...(testUid ? {uid: testUid} : {})}))
     }
     sock.onmessage = e => {
       if (ws !== sock || offline) return
@@ -106,6 +111,9 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
       if (ws !== sock) return
       ws = null; open = false
       lost()
+      // Refused before getting in, without saying why (a server older than the 'limited'
+      // message): retrying every few seconds would only be refused again, so stop and say so
+      if (e?.code === 4429 && !welcomed && !closed) return refuse('limited', {retryMs: 60000, why: creating || resuming ? 'creates' : 'guesses'})
       // 4000: this browser joined the same game again (another tab, or the installed app). That
       // one has the connection now. Taking it back would cut that one off, and the two would
       // swap for ever, so this one waits until it's the one being looked at (see wake).
@@ -155,12 +163,8 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
 
   function receive(m) {
     if (m.type === 'welcome') return welcome(m)
-    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated') {
-      closed = true; drop()
-      onRoomError?.(m.type)
-      errorCbs.forEach(cb => cb(new Error(m.type)))
-      return
-    }
+    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'kicked') return refuse(m.type)
+    if (m.type === 'limited') return refuse('limited', {retryMs: Number(m.retryMs) || 60000, why: m.why === 'creates' ? 'creates' : 'guesses'})
     if (m.type === 'state') states[m.name]?._recv(m)
     else if (m.type === 'ustate') userStates[m.name]?._recv(m.from, m.v)
     else if (m.type === 'join') addPeer(m.userId)
@@ -168,6 +172,12 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
     else if (m.type === 'action') actions[m.name]?._msg(m.data, m.from)
     else if (m.type === 'req') actions[m.name]?._req(m)
     else if (m.type === 'res') waiting.get(m.rid)?.(m.value)
+  }
+  // The server won't have this phone in the game: stop for good (no retries) and say why
+  function refuse(kind, info) {
+    closed = true; drop()
+    onRoomError?.(kind, info)
+    errorCbs.forEach(cb => cb(new Error(kind)))
   }
   function addPeer(id) {
     if (peers.has(id) || id === self) return
@@ -184,7 +194,9 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
   function welcome(m) {
     tries = 0
     clearTimeout(lostTimer); lostTimer = null
-    creating = false // the room exists now; a reconnect joins it
+    creating = false // the room exists now; a reconnect joins it,
+    resuming = true // or makes it again if the server deleted it while this phone was away
+    welcomed = true
     self = m.self
     const online = new Set(m.online)
     for (const id of [...peers]) if (!online.has(id)) removePeer(id)
@@ -302,8 +314,13 @@ export function joinServerRoom({url, code, create = false, speed = 1, test = fal
     onUserJoin: cb => joinCbs.push(cb),
     onUserLeave: cb => leaveCbs.push(cb),
     onError: cb => errorCbs.push(cb),
+    // Take another player out of the game: the server closes their connection (they can join again)
+    kick: id => { post({type: 'kick', to: String(id)}) },
     // An open connection to the server (for "No connection")
     isConnected: () => open && !offline,
+    // The server has said the game exists, so its code can be shared (a new game isn't made
+    // until the server has agreed to it)
+    isReady: () => welcomed,
     leave: async () => {
       if (open) { try { ws.send(JSON.stringify({type: 'leave'})) } catch {} }
       closed = true

@@ -81,6 +81,17 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .card h2 { margin: 0; font-size: 18px; }
 .hint { color: var(--muted); font-size: 14px; margin: 0; text-align: center; }
 #share-url { word-break: break-all; }
+/* Who's connected, at the bottom of the invite sheet */
+.share-who { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.share-who-h { color: var(--muted); font-size: 13px; }
+.share-who-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.who { display: flex; align-items: center; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.who:last-child { border-bottom: none; }
+.who::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
+.who-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-st { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.who.off .who-n, .who.off::before { opacity: .5; }
+.who-rm { min-height: 0; height: auto; padding: 4px 12px; font-size: 13px; line-height: 1.4; color: var(--danger); border-color: var(--danger); background: none; border-radius: 999px; }
 
 .seg { display: flex; gap: 8px; }
 .seg button { flex: 1; font-size: 20px; font-weight: 700; }
@@ -105,7 +116,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .chip {
   display: flex; align-items: center; gap: 8px;
   min-height: 40px; padding: 6px 14px; border-radius: 999px;
-  font-weight: 800; letter-spacing: 3px;
+  font-weight: 800; letter-spacing: 3px; --ls: 3px;
 }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
 .dot.live { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
@@ -324,6 +335,10 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .others.compact .other .away { font-size: 11px; justify-self: center; }
 .others.compact .other .d { font-size: 12px; }
 .peer-count { letter-spacing: 0; color: var(--muted); font-weight: 700; }
+.peer-count:empty { display: none; }
+/* Dot, code and player count sit the chip's gap apart: letter-spacing also adds space after the
+   code's last letter, so take that back (the chip sets --ls along with its letter-spacing) */
+#room-label, #t-code { margin-right: calc(-1 * var(--ls, 2px)); }
 
 
 /* ---------- Table display ---------- */
@@ -362,7 +377,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 }
 /* Table header has more buttons than the game header: keep it on one line on small phones */
 #table .bar { gap: 6px; padding: 8px; }
-#table .bar .chip { padding: 6px 10px; letter-spacing: 2px; }
+#table .bar .chip { padding: 6px 10px; letter-spacing: 2px; --ls: 2px; }
 #table .bar .icon-btn { padding: 4px 10px; min-height: 38px; }
 #table .bar .text-btn { font-size: 13px; padding: 4px 9px; }
 #table .bar .status-text { flex: 1; min-width: 0; }
@@ -567,7 +582,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .me-cmdbox .cmd-cell .cmd-chip-val { font-size: 20px; white-space: nowrap; }
 /* Table header fits 360px phones with 🎲 added */
 #table .bar { gap: 4px; padding: 8px 6px; }
-#table .bar .chip { padding: 6px 8px; letter-spacing: 1px; gap: 6px; }
+#table .bar .chip { padding: 6px 8px; letter-spacing: 1px; --ls: 1px; gap: 6px; }
 #table .bar .icon-btn { padding: 4px 8px; }
 #table .bar .text-btn { padding: 4px 7px; font-size: 12px; }
 #table .bar .status-text:empty { display: none; }
@@ -802,7 +817,7 @@ body.poison-on .poison-start { display: none; }
 /* ---------- Fixes: 360px header, life size from its own panel, partners side by side ---------- */
 @media (max-width: 430px) {
   #game .bar { gap: 4px; padding-left: 8px; padding-right: 8px; }
-  #game .bar .chip { letter-spacing: 2px; padding: 6px 10px; gap: 6px; }
+  #game .bar .chip { letter-spacing: 2px; --ls: 2px; padding: 6px 10px; gap: 8px; }
   #game .bar .icon-btn { padding: 4px 9px; min-width: 0; }
   #game .bar .text-btn { padding: 4px 8px; }
 }
@@ -930,6 +945,15 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .clock-warn-x { flex: none; width: 36px; min-height: 36px; padding: 0; background: #000; border: 1px solid var(--line); }
 /* Player header: the room code keeps the width it needs; the four buttons share the rest evenly */
 #game .bar > button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; }
+/* No button narrower than its word or icon: they grow to share spare room, never squeeze */
+#game .bar > button { flex: 1 0 auto; }
+/* Narrow phones (320–374 px): tighter spacing all round, so everything still fits */
+@media (max-width: 374px) {
+  #game .bar { gap: 3px; padding-left: 6px; padding-right: 6px; }
+  #game .bar .chip { letter-spacing: 1px; --ls: 1px; padding: 6px 8px; gap: 7px; }
+  #game .bar .icon-btn { padding: 4px 6px; }
+  #game .bar .text-btn { padding: 4px 6px; }
+}
 #game .bar .chip { flex: 0 0 auto; }
 #game .bar .status-text { flex: 0 1 auto; }
 /* The counters card opens upward, so its header stays at the bottom, under the finger that tapped it */
@@ -943,6 +967,19 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 
 /* ---------- No connection (offline, or the sync server can't be reached) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
+/* Spinners round the status dot: green while changes are on their way to a phone that's here,
+   yellow while catching up (see catchingUp in sync.js). Drawn outside the layout, so nothing in
+   the header moves when they come and go. */
+.dot { position: relative; flex: none; }
+.dot.sending::after, .dot.catching::after {
+  content: ''; position: absolute; inset: -3px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; border-bottom-color: transparent;
+  color: var(--pos, #4ade80); animation: dot-spin .8s linear infinite;
+}
+.dot.catching::after { color: #ffd479; }
+.dot.waiting::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--muted); border-right-color: transparent; border-bottom-color: transparent; animation: dot-spin 1.6s linear infinite; }
+@keyframes dot-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dot.sending::after, .dot.catching::after, .dot.waiting::after { animation: none; border-color: currentColor; opacity: .6; } .dot.waiting::after { border-color: var(--muted); } }
 .status-text.down { color: var(--danger); }
 
 /* ---------- Home page: crash reports blocked (small, out of the way) ---------- */
@@ -1010,10 +1047,10 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .me-extra .extra-toggle { z-index: 3; }
 
 /* Catching up after opening or waking: other players' numbers may be behind, so they're dimmed
-   and taps on them wait (see catchingUp in sync.js). A held tap flashes the status. */
+   and taps on them wait (see catchingUp in sync.js). A held tap makes the dot pulse yellow. */
 .catching-up .others .other, .catching-up #seats .seat:not(.own-seat):not(.empty), .catching-up #duel-opp, .catching-up #dealt-grid { opacity: .55; transition: opacity .2s; }
-.status-text.held { color: #ffd479; animation: held-shake .35s; }
-@keyframes held-shake { 0%, 100% { transform: none } 25% { transform: translateX(-3px) } 75% { transform: translateX(3px) } }
+.dot.held { background: #ffd479; animation: held-pulse .35s; }
+@keyframes held-pulse { 50% { transform: scale(1.6) } }
 
 /* "No such game": shown on the home page under the code */
 .code-error { margin: 0; text-align: center; color: var(--danger); font-size: 14px; }
@@ -1023,3 +1060,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .update-banner { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 50;
   padding: 10px 16px; border-radius: 999px; border: 1.5px solid #ffd479; background: #1a1608; color: #ffd479; font-weight: 600; }
 .update-banner[hidden] { display: none; }
+
+/* Invite sheet before the server has made the game: no QR code or code to share yet */
+#share-sheet.starting .qr { display: none; }
+#share-sheet.starting .big-code { font-size: 24px; letter-spacing: normal; color: var(--muted); font-weight: 700; }

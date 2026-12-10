@@ -67,9 +67,14 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   // Before Ben's phone has even heard of it: Ann sees the damage and the life it costs
   await expect(chip.locator('.cmd-chip-val')).toHaveText('2', {timeout: 500})
   await expect(card(a, 'Ben').locator('.l')).toHaveText('18', {timeout: 500})
-  await expect(card(a, 'Ben').locator('.st')).toContainText('sending')
+  // One spinner round the status dot for the whole app, not a note on Ben's card, and no text
+  // in the header (it would shift the buttons)
+  await expect(a.locator('#status-dot')).toHaveClass(/sending/)
+  await expect(a.locator('#status-text')).toHaveText('')
+  await expect(card(a, 'Ben').locator('.st')).not.toContainText(/sending/i)
   // Then it lands on Ben's phone, once, and Ann's view never jumps
   await expect(myLife(b)).toHaveText('18', {timeout: 15000})
+  await expect(a.locator('#status-dot')).not.toHaveClass(/sending/)
   for (let i = 0; i < 10; i++) {
     await expect(chip.locator('.cmd-chip-val')).toHaveText('2')
     await expect(card(a, 'Ben').locator('.l')).toHaveText('18')

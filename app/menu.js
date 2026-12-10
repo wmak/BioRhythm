@@ -4,24 +4,86 @@ import {myRollName} from './dice.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
-import {allPlayers, currentEpoch, onlineUsers} from './peers.js'
-import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, removePlayer, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
+import {allPlayers, currentEpoch, onlineUsers, playerRec, tableSeatsOf} from './peers.js'
+import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, removePlayer, role, room, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
 import {tableAdopt, tableGame, tableMode} from './table.js'
 
 // ---------- Share sheet ----------
 export function openShare() {
+  paintInvite()
+  renderWho()
+  if (!$('share-sheet').open) $('share-sheet').showModal()
+}
+// The code, link and QR code. A new game exists only once the server has agreed to it, so until
+// then they wait: a friend who scanned early would be told there's no such game.
+function paintInvite() {
+  const ready = room?.isReady?.() ?? true // the demo's room has no server to wait for
   const url = roomUrl(roomCode)
+  const showing = ready ? url : ''
+  if ($('qr').dataset.url === showing) return
+  $('qr').dataset.url = showing
+  $('share-sheet').classList.toggle('starting', !ready)
+  $('copy-link').disabled = !ready
+  if (!ready) {
+    $('qr').replaceChildren()
+    $('share-code').textContent = 'Starting…'
+    $('share-url').textContent = 'The code appears once the game is ready.'
+    return
+  }
   const qr = qrcode(0, 'M')
   qr.addData(url)
   qr.make()
   $('qr').innerHTML = qr.createSvgTag({cellSize: 6, margin: 2, scalable: true})
   $('share-code').textContent = showCode(roomCode)
   $('share-url').textContent = url
-  if (!$('share-sheet').open) $('share-sheet').showModal()
 }
+// Everyone in the game, at the bottom of the invite sheet: this phone first, then the phones
+// connected now (a table display with the seats it keeps for people without a phone), then
+// players whose phone is asleep or gone. Anyone but me can be removed from here: a connected
+// phone is disconnected by the server, and anyone removed can join again with the code.
+function renderWho() {
+  const row = (name, color, status, {off = false, remove = null} = {}) => {
+    const li = document.createElement('li'); li.className = 'who' + (off ? ' off' : '')
+    li.style.setProperty('--c', color || 'var(--muted)')
+    const n = document.createElement('span'); n.className = 'who-n'; n.textContent = name
+    const st = document.createElement('small'); st.className = 'who-st'; st.textContent = status
+    li.append(n, st)
+    if (remove) {
+      const b = document.createElement('button'); b.className = 'who-rm'; b.textContent = 'Remove'
+      b.setAttribute('aria-label', `Remove ${name}`)
+      b.onclick = remove
+      li.append(b)
+    }
+    return li
+  }
+  const seats = id => tableSeatsOf(id).map(t => t.name).join(', ')
+  const remove = (id, name, here) => () => {
+    const what = here ? `Their phone leaves the game; they can join again with the code.` : `Every phone will drop them. If they come back, they show up again.`
+    if (!confirm(`Remove ${name} from this game? ${what}`)) return
+    removePlayer(id)
+    renderWho()
+  }
+  const out = [tableMode ? row('This table', null, 'You') : row(me?.name || 'You', me?.color, 'You')]
+  const online = new Set()
+  for (const {userId: id} of Object.values(room?.getPeers() ?? {})) {
+    online.add(id)
+    if (role?.get(id) === 'table') { const s = seats(id); out.push(row('Table', null, s ? `Connected · ${s}` : 'Connected', {remove: remove(id, 'the table', true)})) }
+    else { const p = playerRec(id), name = p?.name || 'Joining…'; out.push(row(name, p?.color, 'Connected', {remove: remove(id, p?.name || 'this player', true)})) }
+  }
+  for (const [id, p] of Object.entries(allPlayers())) {
+    if (online.has(id)) continue
+    out.push(row(p.name, p.color, 'Asleep or gone', {off: true, remove: remove(id, p.name, false)}))
+  }
+  $('share-who').replaceChildren(...out)
+}
+// Kept current while the sheet is open: the game becoming ready (soon after it's made), and
+// phones coming and going (less often, so a Remove button isn't redrawn under a finger)
+setInterval(() => { if ($('share-sheet').open) paintInvite() }, 250)
+setInterval(() => { if ($('share-sheet').open) renderWho() }, 1000)
 
 $('share').onclick = openShare
 $('copy-link').onclick = async () => {
+  if (room?.isReady?.() === false) return
   const url = roomUrl(roomCode)
   if (navigator.share) {
     try { await navigator.share({title: 'Join my game', url}); return } catch {}
@@ -52,22 +114,7 @@ $('mode-menu').addEventListener('click', e => {
   setMode(b.dataset.mode === '1')
   paintModeMenu()
 })
-export function renderAsleep() {
-  const online = onlineUsers()
-  const away = Object.entries(allPlayers()).filter(([id]) => !online.has(id))
-  $('menu-asleep-label').hidden = !away.length
-  $('menu-asleep').replaceChildren(...away.map(([id, p]) => {
-    const b = document.createElement('button')
-    b.className = 'big'
-    b.append(`Remove ${p.name}`)
-    const sm = document.createElement('small'); sm.textContent = "Asleep or gone. Remove them if they're not coming back."
-    b.append(sm)
-    b.onclick = () => { if (confirm(`Remove ${p.name} from this game? Every phone will drop them.`)) { removePlayer(id); renderAsleep() } }
-    return b
-  }))
-}
 $('menu').onclick = () => {
-  renderAsleep()
   paintModeMenu()
   // 1v1 is for two players: with more in the game the choice is hidden (unless the game is
   // already in 1v1, so it can still be switched back)

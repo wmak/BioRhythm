@@ -115,9 +115,13 @@ load the picture from there.
 
 - There's no account. Names, totals, Logs and commander art addresses pass
   through the sync server (Cloudflare) and are stored there while a game is in
-  use; a game is deleted 24 hours after its last activity. Anyone with a game's
-  code can join it. The server only lets phones join games someone created, and
-  limits how many unknown codes one address can try.
+  use; a game is deleted 24 hours after its last activity. Opening it later on
+  a phone that was in it starts it again with that phone's totals, and the
+  others rejoin with the same code. Anyone with a game's code can join it, and
+  any player can remove another (they can join again). The server only lets
+  phones join games someone created. If a network enters too many wrong codes
+  or starts too many games, new joins from it wait a minute; players already
+  in a game are never affected.
 - Each phone saves its own games in the browser (localStorage). A game not
   opened for 7 days is deleted the next time the app starts.
 - Commander search sends only the typed text to Scryfall. Requests are
@@ -140,7 +144,7 @@ loads the modules in `app/`.
 | `app/sync.js` | Joining a game, publishing my state, resets, reverts, the clock check |
 | `app/serverroom.js` | The connection to the sync server: one WebSocket, reconnecting, and the test hooks |
 | `server/room-core.js` | The sync server's game room, shared by the Worker and the local test server |
-| `server/worker.js` | The Cloudflare Worker: rooms, per-IP limits, deleting idle games |
+| `server/worker.js` | The Cloudflare Worker: rooms, per-network limits, deleting idle games |
 | `app/queues.js` | Changes sent to other phones: queuing, retries, applying each once |
 | `app/peers.js` | Other phones' published state, including what's kept while they sleep |
 | `app/player.js`, `app/table.js` | The player's screen and the table display |

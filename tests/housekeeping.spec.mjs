@@ -30,16 +30,20 @@ test("games not opened for a week are forgotten; recent ones and older saves are
   expect(Date.now() - after[code]).toBeLessThan(60000)
 })
 
-test('a phone with no network says "No connection", not "Waiting…"', async ({browser}) => {
+test('a phone with no network says "No connection", not waiting', async ({browser}) => {
   const a = await phone(browser, 'Ann')
   await host(a)
-  await expect(a.locator('#status-text')).toHaveText('Waiting…')
+  // Waiting for others is a slow grey spinner round the dot, with no text in the header
+  await expect(a.locator('#status-dot')).toHaveClass(/waiting/)
+  await expect(a.locator('#status-text')).toHaveText('')
   await a.context().setOffline(true)
   await expect(a.locator('#status-text')).toHaveText('No connection')
   await expect(a.locator('#status-dot')).toHaveClass(/down/)
+  await expect(a.locator('#status-dot')).not.toHaveClass(/waiting/)
   await expect(a.locator('#others .empty')).toHaveText(/Can't reach the network/)
   await a.context().setOffline(false)
-  await expect(a.locator('#status-text')).toHaveText('Waiting…', {timeout: 8000})
+  await expect(a.locator('#status-dot')).toHaveClass(/waiting/, {timeout: 8000})
+  await expect(a.locator('#status-text')).toHaveText('')
   await expect(a.locator('#status-dot')).not.toHaveClass(/down/)
 })
 

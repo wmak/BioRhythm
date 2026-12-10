@@ -155,7 +155,8 @@ test('L6 opening another game\'s link mid-game asks first, and cancelling stays 
   a.once('dialog', d => d.dismiss())
   await a.evaluate(() => { location.hash = '#ZZZZZZ' })
   await a.waitForTimeout(500)
-  await expect(a.locator('#room-label')).toHaveText(code.slice(0, 3) + '-' + code.slice(3)) // shown as K7Q-M3X
+  await expect(a.locator('#room-label')).toHaveAttribute('data-code', code) // still in the first game
+  await expect(a.locator('#room-label')).toHaveText(code.slice(0, 3)) // the header shows the first 3 letters
   await expect(myLife(a)).toHaveText('18')
   expect(new URL(a.url()).hash).toBe('#' + code)
 })

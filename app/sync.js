@@ -4,7 +4,7 @@ import {joinServerRoom} from './serverroom.js'
 import {clamp, validChange, countersOf, applyChange} from '../rules.js'
 import {publishArt} from './art.js'
 import {loadSeen, showFirst, showRoll} from './dice.js'
-import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, shortCmd, showCode, store, testroom, touchRoom} from './env.js'
+import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, shortCmd, showCode, shortCode, store, testroom, touchRoom} from './env.js'
 import {lobbyByLink} from './lobby.js'
 import {renderHistory} from './log.js'
 import {KNOWN_MAX, PEER_STATES, gone, goneKey, loadGone, markGone, noteLive, takeGone, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
@@ -14,10 +14,11 @@ import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbo
 import {leaveTable, localSnap, locals, logTable, renderTable, saveTable, setTableRevert, startTable, tableEvents, tableGame, tableMode, tableRevert, tableStart} from './table.js'
 
 // create: this phone is starting the game. Only creating makes a game on the server; joining a
-// code nobody created gets "no such game" (roomMissing).
-export const connect = (code, create = false) => demo
+// code nobody created gets "no such game" (roomMissing). resume: this phone has a saved game for
+// this code, so if the server has deleted it (a day after its last use) it is made again.
+export const connect = (code, create = false, resume = false) => demo
   ? demo.demoJoinRoom({asTable: tableMode, busy: new URLSearchParams(location.search).has('busy')})
-  : joinServerRoom({url: SYNC_URL, code, create, speed: SPEED, test: !!testroom, onRoomError: kind => roomMissing(code, kind)})
+  : joinServerRoom({url: SYNC_URL, code, create, resume, speed: SPEED, test: !!testroom, onRoomError: (kind, info) => roomMissing(code, kind, info)})
 
 // The server needs newer code than this page has: refresh. By itself only when nothing is waiting
 // to be sent and no tap is adding up; otherwise the banner asks (what's queued is saved on the
@@ -34,18 +35,30 @@ export function outdated() {
 }
 $('update-banner').onclick = () => location.reload()
 
-// The server says there's no such game (or, rarely, that a new game's code is already in use):
-// back to the home page, with the code and the reason
-export async function roomMissing(code, kind) {
+// The server won't have this phone in the game: no such game, a new game's code already in use,
+// removed by another player, or too many wrong codes or new games from this network (limited,
+// info = {retryMs, why}). Back to the home page, with the code and the reason.
+export async function roomMissing(code, kind, info = {}) {
   if (roomCode !== code) return
   if (kind === 'outdated') return outdated()
   obs.log('info', 'room refused', {'room.error': kind, 'app.mode': tableMode ? 'table' : 'player'})
   const wasTable = tableMode
+  // What this phone saved for the game, named while roomCode is still this game's
+  const savedKeys = [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey(), goneKey()]
+  if ($('share-sheet').open) $('share-sheet').close()
   if (wasTable) await leaveTable(); else { await closeRoom(); me = null; roomCode = null; history.replaceState(null, '', location.pathname) }
-  for (const k of [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey(), goneKey()]) store.del(k)
+  // Only a game that doesn't exist (or was never this phone's) is forgotten. Removed or held
+  // back for a minute: keep what this phone saved, so trying again carries on where it was.
+  if (kind === 'nogame' || kind === 'taken') for (const k of savedKeys) store.del(k)
   $('game').hidden = true; $('table').hidden = true; $('lobby').hidden = false
   $('code').value = showCode(code)
-  $('code-error').textContent = kind === 'taken' ? 'That code was already in use. Start the game again.' : `No game ${showCode(code)}. Check the code, or start a new game.`
+  const mins = Math.ceil((info.retryMs ?? 60000) / 60000)
+  const later = mins <= 1 ? 'a minute' : `${mins} minutes`
+  $('code-error').textContent = kind === 'taken' ? 'That code was already in use. Start the game again.'
+    : kind === 'kicked' ? `You were removed from game ${showCode(code)}. Join again to get back in.`
+    : kind === 'limited' && info.why === 'creates' ? `Too many new games from this network. Try again in ${later}.`
+    : kind === 'limited' ? `Too many wrong codes from this network. Try again in ${later}.`
+    : `No game ${showCode(code)}. Check the code, or start a new game.`
   $('code-error').hidden = false
 }
 
@@ -152,15 +165,15 @@ export function doneCatchingUp() {
 let heldTimer = null
 export function heldTap() {
   navigator.vibrate?.([15, 40, 15])
-  for (const el of [$('status-text'), $('t-status')]) el?.classList.add('held')
+  for (const el of [$('status-dot'), $('t-dot')]) el?.classList.add('held')
   clearTimeout(heldTimer)
-  heldTimer = setTimeout(() => { for (const el of [$('status-text'), $('t-status')]) el?.classList.remove('held') }, 700)
+  heldTimer = setTimeout(() => { for (const el of [$('status-dot'), $('t-dot')]) el?.classList.remove('held') }, 700)
 }
 
 // Joining a room: the same shared states for a player and for a table display
-export function openRoom(code, readyCb, create = false) {
+export function openRoom(code, readyCb, create = false, resume = false) {
   startCatchingUp()
-  room = connect(code, create)
+  room = connect(code, create, resume)
   $('code-error').hidden = true
   roomOpenedAt = Date.now()
   // validate: a remote value that fails it is dropped before anything here sees it.
@@ -246,7 +259,7 @@ export function startGame(code, startLife, ledger = false) {
     // Nobody has started this game: play in the stand-in game until a real one turns up
     if (me && !me.epoch && !gameEpoch(game?.get())) { me.epoch = STANDIN_EPOCH; publish(); redraw() }
     reassertGame()
-  }, startLife != null).then(checkCallback)
+  }, startLife != null, saved?.epoch > STANDIN_EPOCH).then(checkCallback) // a real game saved here: resume it
   hist.onChange(() => { if ($('hist-sheet').open) renderHistory(); renderDuel() })
   // A table's seats count only once its role is known; the two can arrive in either order
   role.onChange(() => redraw())
@@ -297,7 +310,8 @@ export function startGame(code, startLife, ledger = false) {
 
   $('lobby').hidden = true
   $('game').hidden = false
-  $('room-label').textContent = showCode(code)
+  $('room-label').textContent = shortCode(code)
+  $('room-label').dataset.code = code
   redraw()
   keepAwake()
   checkClock()
@@ -440,8 +454,11 @@ export async function sayBye() {
 }
 // Remove a player who isn't coming back (e.g. they cleared their browser and rejoined) from this
 // game on every phone, not just this one (#11)
+// Take a player out of the game, for everyone. Connected: the server disconnects them (they can
+// join again). Asleep or gone: every phone drops them, and they show up again if they come back.
 export function removePlayer(id) {
   const t = Date.now()
+  if (Object.values(room?.getPeers() ?? {}).some(p => p.userId === id)) room.kick?.(id)
   markGone(id, t, true)
   if (goneNews) Promise.resolve(goneNews.send({[id]: t})).catch(() => {})
   redraw()

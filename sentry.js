@@ -19,9 +19,9 @@
   // Until the SDK has loaded, calls wait here (at most a few hundred)
   const waiting = []
   const later = (...call) => { if (on && waiting.length < 300) waiting.push(call) }
-  // The code appears as #CODE in addresses (old links may add ~ and relay details) and as
-  // /room/CODE in the sync server's address
-  const noCode = s => typeof s === 'string' ? s.replace(/#[A-Za-z0-9]{4,6}(~[\w-]*)?(?![\w-])/g, '#····').replace(/\/room\/[A-Za-z0-9]{4,8}\b/g, '/room/····') : s
+  // The code appears as #CODE in addresses, typed in any case and with or without the dash
+  // (K7Q-M3X; old links may add ~ and relay details), and as /room/CODE in the sync server's address
+  const noCode = s => typeof s === 'string' ? s.replace(/#[A-Za-z0-9]{3}-?[A-Za-z0-9]{1,5}(~[\w-]*)?(?![\w-])/g, '#····').replace(/\/room\/[A-Za-z0-9]{4,8}\b/g, '/room/····') : s
   let S = null
   const api = {
     log: (level, message, attrs = {}) => S ? (S.logger[level] ?? S.logger.info).call(S.logger, message, attrs) : later('log', level, message, attrs),

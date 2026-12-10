@@ -91,11 +91,11 @@
         <span class="dot" id="status-dot"></span>
         <span id="room-label">----</span><span id="peer-count" class="peer-count"></span>
       </button>
-      <span id="status-text" class="status-text">Connecting…</span>
+      <span id="status-text" class="status-text"></span>
       <button id="hist-open" class="icon-btn text-btn" aria-label="Life history">Log</button>
       <button id="rng-open" class="icon-btn" aria-label="Dice and random picks"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
       <button id="reset-open" class="icon-btn" aria-label="Reset game">↺</button>
-      <button id="menu" class="icon-btn" aria-label="Menu">⋯</button>
+      <button id="menu" class="icon-btn text-btn">Menu</button>
     </header>
 
     <!-- Commander damage I deal to others (folded by default) -->
@@ -220,6 +220,7 @@
       <button id="copy-link">Copy link</button>
       <button id="close-share" class="primary">Done</button>
     </div>
+    <div class="share-who"><span class="share-who-h">Players</span><ul id="share-who" class="share-who-list"></ul></div>
   </dialog>
 
   <!-- Commander damage sheet -->
@@ -321,8 +322,6 @@
     <button id="menu-break" class="big"><span id="menu-break-label">Take a break</span><small id="menu-break-sub">Others can call you back once</small></button>
     <button id="leave" class="big">Leave game<small>Stop playing in this game on this phone</small></button>
     <button id="menu-reset" class="big danger">Reset game<small>Everyone back to the starting life</small></button>
-    <div class="sheet-label" id="menu-asleep-label" hidden>Players not here</div>
-    <div id="menu-asleep"></div>
     <button id="close-menu" class="primary">Close</button>
   </dialog>
 

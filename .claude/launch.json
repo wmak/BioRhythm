@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["scripts/demo-server.mjs", "8090"],
       "port": 8090
+    },
+    {
+      "name": "split",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/demo-server.mjs", "8091", "--split"],
+      "port": 8091
     }
   ]
 }

@@ -23,6 +23,8 @@ export const APP_ID = 'biorhythm.wmak.io'
 export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 export const CODE_LEN = 6
 // Shown in two halves, K7Q-M3X, and typed with or without the dash
+// In the crowded header, only the first 3 letters (the invite sheet shows the whole code)
+export const shortCode = code => (code ?? '').slice(0, 3)
 export const showCode = code => code && code.length === CODE_LEN ? code.slice(0, 3) + '-' + code.slice(3) : code ?? ''
 // The sync server (server/worker.js). A page served from this machine uses the local demo
 // server's copy instead (scripts/demo-server.mjs), and only there can ?sync= point elsewhere:

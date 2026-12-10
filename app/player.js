@@ -313,6 +313,8 @@ export function renderOthers() {
   const online = onlineUsers()
   const ids = Object.keys(all).filter(id => id !== selfUserId && all[id])
   const box = $('others')
+  // Changes on their way to a phone that's here: one spinner round the dot, not a note per card
+  showStatus(ids.some(id => online.has(id) && all[id].pend?.length))
   // Lay out up to 3 opponents (a 4-player table) in one row; more wrap into rows of 3
   box.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
   box.classList.toggle('compact', ids.length >= 3)
@@ -349,7 +351,7 @@ export function renderOthers() {
     tile.append(l)
     el.append(n, tile)
     // Every card has the same rows: name, then the tile with life and one status line that
-    // truncates. Break, queued, sending and poison all share that line so no card grows.
+    // truncates. Break, queued and poison all share that line so no card grows.
     const st = document.createElement('span'); st.className = 'st'
     const bits = []
     if (p.poison) {
@@ -365,9 +367,9 @@ export function renderOthers() {
       b.textContent = p.brkCalled ? `☕ ${p.brkCalled} called` : called ? '☕ Called' : '☕ Call back'
       b.dataset.callback = id
       bits.push(b)
-    } else if (waiting) {
-      // Changes on their way: queued while that phone is away, sending while it's here
-      bits.push(online.has(id) ? 'sending…' : queued ? `${queued > 0 ? '+' : '−'}${Math.abs(queued)} queued` : 'queued')
+    } else if (waiting && !online.has(id)) {
+      // Changes waiting for that phone to come back (while it's here, the dot's spinner shows them)
+      bits.push(queued ? `${queued > 0 ? '+' : '−'}${Math.abs(queued)} queued` : 'queued')
     }
     bits.forEach((b, k) => { if (k) st.append(' · '); st.append(b) })
     tile.append(st)
@@ -457,10 +459,24 @@ export function updateStatus() {
   $('status-dot').classList.toggle('live', live)
   $('status-dot').classList.toggle('down', down)
   // Player count sits in the code chip so the top bar fits small phones
-  $('peer-count').textContent = live ? `· ${users + 1 + (table ? allTableSeats().length : 0)}` : ''
-  $('status-text').textContent = catchingUp() ? 'Catching up…' : live ? '' : down ? 'No connection' : 'Waiting…'
+  $('peer-count').textContent = live ? `${users + 1 + (table ? allTableSeats().length : 0)}` : ''
+  renderOthers() // sets the status text too (see showStatus)
+}
+// The top bar's one line of status, most important first
+function showStatus(sending) {
+  const live = onlineUsers().size > 0 || onlineTables() > 0
+  const down = !live && networkDown()
+  const catching = catchingUp()
+  // Only "No connection" is written in the header (it's crowded); the rest is on the dot
+  $('status-text').textContent = down ? 'No connection' : ''
   $('status-text').classList.toggle('down', down)
-  renderOthers()
+  // Spinners round the dot (they take no room in the header): yellow while catching up, green
+  // while sending, grey and slow while waiting for anyone else to join
+  const waiting = !live && !down && !catching && !sending
+  $('status-dot').classList.toggle('catching', catching)
+  $('status-dot').classList.toggle('sending', sending && !catching)
+  $('status-dot').classList.toggle('waiting', waiting)
+  $('share').setAttribute('aria-label', 'Show room code' + (catching ? ' (catching up)' : sending ? ' (sending changes)' : waiting ? ' (waiting for players)' : ''))
 }
 
 // ---------- Commander damage ----------

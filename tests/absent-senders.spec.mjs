@@ -91,8 +91,11 @@ test('removing a player who is not coming back removes them on every phone', asy
   await asleep(b)
   await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
   a.once('dialog', d => d.accept())
-  await openMenu(a)
-  await a.locator('#menu-asleep button', {hasText: 'Remove Ben'}).click()
+  // Remove is in the player list on the invite sheet
+  await a.locator('#share').click()
+  await a.locator('#share-who .who', {hasText: 'Ben'}).getByRole('button', {name: 'Remove Ben'}).click()
+  await expect(a.locator('#share-who')).not.toContainText('Ben')
+  await a.locator('#share-sheet .sheet-x').click()
   await expect(card(a, 'Ben')).toHaveCount(0)
   await expect(card(c, 'Ben')).toHaveCount(0, {timeout: 4000})
   // If Ben does come back, he shows up again

@@ -10,21 +10,30 @@
 //   conns(): the open connections, each {send(text), close(code, reason), meta}, where meta is
 //          what the room attached to it ({uid}) and is kept by the host across hibernation.
 //   trustUid: tests only. Accept the id a phone claims instead of deriving it from its secret.
-//   mayCreate(conn): async, false refuses a new room (the Worker limits new rooms per IP).
-//   refused(conn, kind): told when a phone asks for a game nobody created (the Worker counts
-//          these per IP, to stop code guessing).
+//   code: this room's code (a code of the wrong length is never a game).
+//   gate: the limits on strangers (the Worker's are per network, see Limiter in worker.js).
+//          Only asked about phones that aren't already in this game: a player is never limited.
+//          blocked(conn): async, null or {retryMs, why} to turn this phone away for now
+//          strike(conn): a wrong guess (a code nobody started, or starting one that's in use)
+//          create(conn): async, null or {retryMs} when this network has made too many games
 //
 // What phones send (JSON):
-//   hello {pv, secret, create?, uid? (tests)}   first message on every connection; pv is the
-//                                          protocol version (see MIN_PV)
+//   hello {pv, secret, create?, resume?, uid? (tests)}   first message on every connection; pv is
+//                                          the protocol version (see MIN_PV). create: start this
+//                                          game. resume: join it, or start it again if it has gone
+//                                          (a phone with a saved game whose room expired)
 //   state {name, v, seq}                    a shared state (the game); stamped by the server
 //   ustate {name, v}                        one of my own states (my record, my Log, my art…)
 //   action {name, data}                     to everyone else
 //   req {name, rid, to, data} / res {rid, to, value}   a request to one phone, and its answer
+//   kick {to}                               take another player out of the game (they can join again)
 // What the room sends:
 //   welcome {self, now, states, ustates, online}   a full snapshot, on every (re)connect
 //   nogame / taken / outdated                      then closes: unknown code, a code in use, or
 //                                                  a phone too old for this server (it refreshes)
+//   kicked {by}                                    then closes: another player took this one out
+//   limited {retryMs, why}                         then closes: too many wrong codes ('guesses')
+//                                                  or new games ('creates') from this network
 //   state {name, v, at, by, seq} / ustate {from, name, v}
 //   join {userId} / left {userId}
 //   action {name, data, from} / req {name, rid, data, from} / res {rid, value, from}
@@ -47,7 +56,16 @@ export const ROOM_TTL_MS = 24 * 60 * 60 * 1000 // a room is deleted this long af
 export const MIN_PV = 1
 export const SCHEMA = 1
 export const MAX_MESSAGE_BYTES = 48 * 1024 // the app's largest state (art) is 42 KB
-const BUDGET = 400, BUDGET_MS = 10000 // messages per connection; taps send far fewer
+export const CODE_LEN = 6 // older 4-letter codes can never be a game on the server
+// Messages per connection: holding a button for 10 s sends about 85 (a change every 350 ms is
+// two saved states, or a request and its answer); pings don't count (the Worker answers them)
+const BUDGET = 150, BUDGET_MS = 10000
+// Saved rows cost (the free plan allows 100,000 written a day), so states are kept in memory and
+// saved in batches, each key once. Players' own states wait up to 10 s: if the server restarts
+// first, every phone sends its own again when it reconnects. Shared states (the game) wait only
+// a second, since no phone sends those again. The room stays awake while a save is waiting.
+const SAVE_MS = 10000, SAVE_SHARED_MS = 1000
+const MAX_NAMES = 12 // different states per player, and shared states per room (the app uses 7)
 const NAME_RE = /^[a-z]{1,16}$/i
 const ID_RE = /^[\w.-]{1,40}$/
 
@@ -64,15 +82,40 @@ export async function uidOf(secret) {
 }
 
 export class RoomCore {
-  constructor({store, conns, trustUid = false, now = () => Date.now(), mayCreate = async () => true, refused = () => {}}) {
+  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}}) {
     this.store = store
-    this.mayCreate = mayCreate
-    this.refused = refused
+    this.code = code
+    this.gate = {blocked: async () => null, strike: () => {}, create: async () => null, ...gate}
     this.conns = conns
     this.trustUid = trustUid
     this.now = now
     this.budgets = new WeakMap()
+    this.unsaved = new Map() // key -> value (undefined: delete), not yet in the store
+    this.saveTimer = null; this.saveAt = Infinity
   }
+  // The game's states (s:… shared, u:id:… each player's own), through the unsaved changes
+  get(k) { return this.unsaved.has(k) ? this.unsaved.get(k) : this.store.get(k) }
+  keys(prefix) {
+    const out = new Set(this.store.keys(prefix))
+    for (const [k, v] of this.unsaved) if (k.startsWith(prefix)) { if (v === undefined) out.delete(k); else out.add(k) }
+    return [...out]
+  }
+  put(k, v) {
+    this.unsaved.set(k, v)
+    const at = Date.now() + (k.startsWith('s:') ? SAVE_SHARED_MS : SAVE_MS)
+    if (at >= this.saveAt) return
+    clearTimeout(this.saveTimer)
+    this.saveAt = at
+    this.saveTimer = setTimeout(() => this.save(), at - Date.now())
+  }
+  delete(k) { this.put(k, undefined) }
+  save() {
+    this.discard(true)
+    for (const [k, v] of this.unsaved) { if (v === undefined) this.store.delete(k); else this.store.put(k, v) }
+    this.unsaved.clear()
+  }
+  // Forget what's waiting to be saved (the room is being deleted), or with keep just the timer
+  discard(keep = false) { clearTimeout(this.saveTimer); this.saveTimer = null; this.saveAt = Infinity; if (!keep) this.unsaved.clear() }
 
   exists() { return !!this.store.get('meta') }
   // A room saved by an older server: bring it up to date. (Schema 1 is the first; a future change
@@ -85,7 +128,7 @@ export class RoomCore {
   // Own states of phones that aren't connected (left behind if a restart lost their goodbye)
   sweep() {
     const online = this.online()
-    for (const k of this.store.keys('u:')) if (!online.has(k.split(':')[1])) this.store.delete(k)
+    for (const k of this.keys('u:')) if (!online.has(k.split(':')[1])) this.delete(k)
   }
   // The last time anything happened, for deleting idle rooms
   touch() {
@@ -97,7 +140,7 @@ export class RoomCore {
     return !meta || this.now() - (meta.active ?? 0) > ROOM_TTL_MS
   }
   // Everything this room holds, gone
-  wipe() { for (const k of this.store.keys('')) this.store.delete(k) }
+  wipe() { this.discard(); for (const k of this.store.keys('')) this.store.delete(k) }
 
   online() {
     const out = new Map() // uid -> conn
@@ -122,14 +165,17 @@ export class RoomCore {
     if (!uid) { if (m.type === 'hello') await this.hello(conn, m); else conn.close(4400, 'hello first'); return }
     this.touch()
     if (m.type === 'state' && NAME_RE.test(m.name)) {
-      const prev = this.store.get('s:' + m.name)
+      const prev = this.get('s:' + m.name)
+      if (!prev && this.keys('s:').length >= MAX_NAMES) return
       const at = Math.max(this.now(), (prev?.at ?? 0) + 1)
-      this.store.put('s:' + m.name, {v: m.v, at})
+      this.put('s:' + m.name, {v: m.v, at})
       // To everyone, the sender too: its copy waits for this to know where its write landed
       const out = JSON.stringify({type: 'state', name: m.name, v: m.v, at, by: uid, seq: m.seq})
       for (const c of this.conns()) if (c.meta?.uid) { try { c.send(out) } catch {} }
     } else if (m.type === 'ustate' && NAME_RE.test(m.name)) {
-      this.store.put(`u:${uid}:${m.name}`, m.v)
+      const k = `u:${uid}:${m.name}`
+      if (this.get(k) === undefined && this.keys(`u:${uid}:`).length >= MAX_NAMES) return
+      this.put(k, m.v)
       this.others(uid, {type: 'ustate', from: uid, name: m.name, v: m.v})
     } else if (m.type === 'action' && NAME_RE.test(m.name)) {
       this.others(uid, {type: 'action', name: m.name, data: m.data, from: uid})
@@ -137,6 +183,11 @@ export class RoomCore {
       const to = this.online().get(m.to)
       if (to) this.send(to, m.type === 'req' ? {type: 'req', name: m.name, rid: m.rid, data: m.data, from: uid} : {type: 'res', rid: m.rid, value: m.value, from: uid})
       else if (m.type === 'req') this.send(conn, {type: 'res', rid: m.rid, from: m.to}) // nobody to ask: no answer
+    } else if (m.type === 'kick' && ID_RE.test(m.to ?? '') && m.to !== uid) {
+      // Their connection closes and the others are told they left (see closed). Nothing stops
+      // them joining again: it's a way to clear someone out, not a ban.
+      const to = this.online().get(m.to)
+      if (to) { this.send(to, {type: 'kicked', by: uid}); to.close(4403, 'removed'); this.closed(to) }
     } else if (m.type === 'leave') {
       conn.close(1000, 'left')
     }
@@ -149,12 +200,31 @@ export class RoomCore {
     else { conn.close(4400, 'no secret'); return }
     // Too old for this server: refresh first (missing pv: older than versioning)
     if (!(Number.isInteger(m.pv) && m.pv >= MIN_PV)) { this.send(conn, {type: 'outdated'}); conn.close(4426, 'outdated'); return }
+    const nogame = () => { this.send(conn, {type: 'nogame'}); conn.close(4404, 'no such game') }
+    const limited = (retryMs, why) => { this.send(conn, {type: 'limited', retryMs: Math.max(0, Math.round(retryMs)), why}); conn.close(4429, 'limited') }
+    // An old 4-letter code: never a game here, and not a guess either
+    const code = this.code ?? conn.meta?.code
+    if (code && code.length !== CODE_LEN) return nogame()
     this.upgrade()
-    const meta = this.store.get('meta')
-    // Only creating makes a room: a code nobody created is refused, so guessing codes finds nothing
-    if (!meta && !m.create) { this.send(conn, {type: 'nogame'}); conn.close(4404, 'no such game'); this.refused(conn, 'nogame'); return }
-    if (!meta && !(await this.mayCreate(conn))) { conn.close(4429, 'too many new games'); return }
-    if (meta && m.create && !meta.members?.includes(uid)) { this.send(conn, {type: 'taken'}); conn.close(4409, 'code in use'); return }
+    let meta = this.store.get('meta')
+    const member = !!meta?.members?.includes(uid)
+    // Strangers only: someone already in this game always gets back in
+    if (!member) {
+      const block = await this.gate.blocked(conn)
+      if (block) return limited(block.retryMs, block.why ?? 'guesses')
+      meta = this.store.get('meta') // the room may have changed while the limiter answered
+    }
+    if (!meta) {
+      // Only creating makes a room: a code nobody created is refused, so guessing codes finds
+      // nothing. resume starts a game again for a phone that had it (it expired); either way it
+      // counts against this network's new games, not as a guess.
+      if (!m.create && !m.resume) { this.gate.strike(conn); return nogame() }
+      const wait = await this.gate.create(conn)
+      if (wait) return limited(wait.retryMs, 'creates')
+      meta = this.store.get('meta')
+    }
+    // Starting a game whose code is in use: refused, and a wrong guess (it says the code is live)
+    if (meta && m.create && !m.resume && !member) { this.gate.strike(conn); this.send(conn, {type: 'taken'}); conn.close(4409, 'code in use'); return }
     const members = meta?.members ?? []
     if (!members.includes(uid)) members.push(uid)
     this.store.put('meta', {schema: SCHEMA, created: meta?.created ?? this.now(), active: this.now(), members: members.slice(-200)})
@@ -164,8 +234,8 @@ export class RoomCore {
     if (old && old !== conn) { old.meta = {...old.meta, uid: undefined}; try { old.close(4000, 'replaced') } catch {} }
     const online = [...this.online().keys()].filter(id => id !== uid)
     const states = {}, ustates = {}
-    for (const k of this.store.keys('s:')) states[k.slice(2)] = this.store.get(k)
-    for (const id of online) for (const k of this.store.keys(`u:${id}:`)) (ustates[k.slice(k.lastIndexOf(':') + 1)] ??= {})[id] = this.store.get(k)
+    for (const k of this.keys('s:')) states[k.slice(2)] = this.get(k)
+    for (const id of online) for (const k of this.keys(`u:${id}:`)) (ustates[k.slice(k.lastIndexOf(':') + 1)] ??= {})[id] = this.get(k)
     this.send(conn, {type: 'welcome', self: uid, now: this.now(), states, ustates, online})
     if (!old) this.others(uid, {type: 'join', userId: uid})
   }
@@ -177,7 +247,7 @@ export class RoomCore {
     try { conn.meta = {...conn.meta, uid: undefined} } catch {}
     // They're still here on a newer connection
     if ([...this.conns()].some(c => c !== conn && c.meta?.uid === uid)) return
-    for (const k of this.store.keys(`u:${uid}:`)) this.store.delete(k)
+    for (const k of this.keys(`u:${uid}:`)) this.delete(k)
     this.others(uid, {type: 'left', userId: uid})
   }
 

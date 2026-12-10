@@ -2,7 +2,7 @@
 import {countersOf, applyChange} from '../rules.js'
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark, openRng, showFirst, showRoll} from './dice.js'
-import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, cleanText, demo, showCode, store, touchRoom} from './env.js'
+import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, cleanText, demo, showCode, shortCode, store, touchRoom} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {cleanCode, lobbyByLink, randomCode} from './lobby.js'
 import {renderHistory} from './log.js'
@@ -138,7 +138,7 @@ export function startTable(code, startLife) {
     // Nobody has started this game: the stand-in game, as on a phone (see STANDIN_EPOCH)
     if (!tableGame && !gameEpoch(game?.get())) { tableGame = {start: tableStart(), epoch: STANDIN_EPOCH, ledger: false, ledgerAt: 0}; saveTable(); renderTable() }
     reassert()
-  }, startLife != null)
+  }, startLife != null, saved.game?.epoch > STANDIN_EPOCH) // a real game saved here: resume it
   hist.onChange(() => { if ($('hist-sheet').open) renderHistory() })
   put(role, 'table')
   if (startLife && !saved.game) markGameReady() // a brand-new game: there's no older shared state to lose
@@ -176,7 +176,8 @@ export function startTable(code, startLife) {
   $('lobby').hidden = true
   $('game').hidden = true
   $('table').hidden = false
-  $('t-code').textContent = showCode(code)
+  $('t-code').textContent = shortCode(code)
+  $('t-code').dataset.code = code
   renderTable()
   keepAwake()
   checkClock()
@@ -251,8 +252,9 @@ export function renderTable() {
   const down = !online.size && networkDown()
   $('t-dot').classList.toggle('live', online.size > 0)
   $('t-dot').classList.toggle('down', down)
-  $('t-count').textContent = ids.length ? `· ${ids.length}` : ''
-  $('t-status').textContent = catchingUp() && Object.keys(phones).length ? 'Catching up…' : down ? 'No connection' : ids.length ? '' : 'Scan to join'
+  $('t-count').textContent = ids.length ? `${ids.length}` : ''
+  $('t-dot').classList.toggle('catching', catchingUp() && Object.keys(phones).length > 0) // a yellow spinner round the dot
+  $('t-status').textContent = down ? 'No connection' : ids.length ? '' : 'Scan to join'
   $('t-status').classList.toggle('down', down)
   $('t-seats').textContent = arranging ? 'Done' : 'Seats'
   $('t-seatbar').hidden = !arranging

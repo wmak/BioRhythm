@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, openCreate, wait, newLogLine, shown} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's invite sheet.
@@ -75,7 +75,8 @@ test('a game link without a name shows only that game to join; Enter after the n
   await n.locator('#name').fill('Zed')
   await n.locator('#name').press('Enter')
   await expect(n.locator('#game')).toBeVisible()
-  await expect(n.locator('#room-label')).toHaveText(shown(code))
+  await expect(n.locator('#room-label')).toHaveAttribute('data-code', code)
+  await expect(n.locator('#room-label')).toHaveText(code.slice(0, 3))
   await expect(card(a, 'Zed')).toBeVisible()
   // "Start a new game instead" brings the New game card back
   const m = await phone(browser, '')
@@ -167,4 +168,30 @@ test('a player whose id starts with "L" is a player on the table, not a seat', a
   await expect(t.locator('#seats .seat-name', {hasText: 'Lou'})).toBeVisible()
   await wait(t, 1500)
   await expect(t.locator('#seats .seat-name', {hasText: 'Lou'})).toBeVisible()
+})
+
+test('the invite sheet lists who is connected, and keeps it current', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(a)
+  await join(b, code)
+  await table(t, code)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await a.locator('#share').click()
+  const who = a.locator('#share-who .who')
+  await expect(who).toHaveCount(3)
+  await expect(who.nth(0)).toHaveText(/Ann.*You/)
+  await expect(a.locator('#share-who')).toContainText('Ben')
+  await expect(a.locator('#share-who')).toContainText('Table')
+  await expect(who.filter({hasText: 'Ben'})).toContainText('Connected')
+  await expect(who.filter({hasText: 'Ben'}).getByRole('button', {name: 'Remove Ben'})).toBeVisible() // connected players can be removed too
+  await expect(who.nth(0).getByRole('button')).toHaveCount(0) // but not me
+  // Ben's phone goes: the list says so while it's open, and offers to remove him
+  await b.context().close()
+  await expect(who.filter({hasText: 'Ben'})).toContainText('Asleep or gone', {timeout: 8000})
+  await expect(who.filter({hasText: 'Ben'}).getByRole('button', {name: 'Remove Ben'})).toBeVisible()
+  // The table's sheet lists itself and Ann
+  await t.locator('#t-share').click()
+  await expect(t.locator('#share-who .who').nth(0)).toHaveText(/This table/)
+  await expect(t.locator('#share-who')).toContainText('Ann')
 })
