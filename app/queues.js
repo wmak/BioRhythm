@@ -2,22 +2,22 @@
 // shown at once. Also the other direction: requests from other phones to change mine.
 import {CHANGES, kindOf, validChange, applyChange} from '../rules.js'
 import {$, ms, obs, store} from './env.js'
-import {CMD_SOURCES_MAX, currentEpoch, playerRec, tableSeatsOf} from './peers.js'
-import {adjust, applyOp, applyRevert, cleanRevert, me, myRevert, redraw, role, room, roomCode, selfUserId} from './sync.js'
+import {CMD_SOURCES_MAX, currentEpoch, forgetSeen, peerIds, peerVal, playerRec, tableSeatsOf} from './peers.js'
+import {adjust, applyOp, applyRevert, cleanRevert, me, myRevert, queued, redraw, role, room, roomCode, selfUserId} from './sync.js'
 import {isLocal, tableMode} from './table.js'
 
-// Life changes for other players. A change waits in `pending` (and is batched with more taps)
-// until it can be sent; then it moves to `outbox` with a fixed request id. The owner's phone
-// applies each id once, so a retry after a lost reply can't double-apply it (#2). Anything
+// Changes to other players. Life taps first add up in `pending` (so rapid taps go as one change);
+// then every change waits in `ops`, in order, each with a fixed request id. The owner's phone
+// applies each id once, so a retry after a lost reply can't double-apply it (#2), and another
+// phone (or the table) can deliver it for me while I'm asleep (see relayQueued). Anything
 // unconfirmed survives a refresh (#3) and is retried until confirmed or refused (#10).
 // The rules for every kind of change (CHANGES, validChange, applyChange) live in rules.js,
 // shared with the demo's simulated players.
 
-export const pending = new Map() // userId -> sum not yet sent
-export const outbox = new Map() // userId -> {d, rid, epoch, rv, sending}
+export const pending = new Map() // userId -> life change not yet given an id
+const pendingAt = new Map() // userId -> when the last tap was added
 export const settled = new Map() // userId -> [{rid, op, at}] confirmed changes not yet in their published record
-// Counter changes (commander damage, poison, tax) sent to a player's phone, one at a time
-export const ops = new Map() // userId -> [{kind, d, src, i, rid, epoch, rv}]
+export const ops = new Map() // userId -> [{kind, d, src, i, rid, epoch, rv}], sent one at a time
 // Every change I've asked of a player that their published record doesn't include yet, oldest
 // first. A change whose reply hasn't arrived may already be in their record (the record can
 // overtake the reply), so each counts only while their record doesn't list its id.
@@ -26,17 +26,74 @@ export function unconfirmed(id) {
   const done = (settled.get(id) || []).filter(x => !seen.includes(x.rid) && Date.now() - x.at < 15000)
   if (done.length) settled.set(id, done); else settled.delete(id)
   const out = done.map(x => x.op)
-  const o = outbox.get(id)
-  if (o && !seen.includes(o.rid)) out.push({kind: 'life', d: o.d})
   for (const op of ops.get(id) || []) if (!seen.includes(op.rid)) out.push(op)
   if (pending.get(id)) out.push({kind: 'life', d: pending.get(id)})
   return out
 }
-// A player's record as it will be once my changes land, so taps show at once and never jump
-// back while the network catches up. pend: those changes; queuedLife: their net life change.
+// A change as it travels: only the fields its kind uses
+const wireOp = op => ({kind: kindOf(op), d: op.d, ...(op.kind === 'cmd' ? {src: op.src} : {}), ...(op.kind === 'cmd' || op.kind === 'tax' ? {i: op.i} : {})})
+// Changes other phones (and the table) have queued for a player, as they published them. Without
+// these, a change queued for a sleeping player shows only on the phone that made it; with them,
+// every phone and the table shows it at once. Each counts until the player's record lists its id.
+// The player's own phone never counts them: its total is the real one.
+export const QUEUED_TARGETS = 8, QUEUED_PER_TARGET = 20
+function othersQueue(from, id, p) {
+  const list = peerVal('queued', from)?.[id]
+  if (!Array.isArray(list)) return []
+  const seen = p?.rids || []
+  return list.slice(0, QUEUED_PER_TARGET).filter(op => op && typeof op === 'object' && validChange(op) &&
+    (op.rid == null || (RID_RE.test(op.rid) && !seen.includes(op.rid))) &&
+    (!p?.epoch || op.epoch === p.epoch)) // made in another game than the one they're in
+}
+export function queuedByOthers(id, p) {
+  if (id === selfUserId) return []
+  const out = [], rids = new Set()
+  for (const from of peerIds('queued')) {
+    if (from === selfUserId || from === id) continue
+    for (const op of othersQueue(from, id, p)) {
+      if (op.rid && rids.has(op.rid)) continue
+      if (op.rid) rids.add(op.rid)
+      out.push(wireOp(op))
+    }
+  }
+  return out
+}
+// What I've queued for each player, published so the others can show it, and deliver it (see above)
+function myQueued() {
+  const out = {}, epoch = currentEpoch()
+  const ids = [...new Set([...settled.keys(), ...ops.keys(), ...pending.keys()])].slice(0, QUEUED_TARGETS)
+  for (const id of ids) {
+    const list = []
+    for (const x of settled.get(id) || []) if (Date.now() - x.at < 15000) list.push({...wireOp(x.op), rid: x.rid, epoch: x.op.epoch ?? epoch})
+    for (const op of ops.get(id) || []) list.push({...wireOp(op), rid: op.rid, epoch: op.epoch, ...(op.rv ? {rv: op.rv} : {})})
+    if (pending.get(id)) list.push({kind: 'life', d: pending.get(id), epoch})
+    if (list.length) out[id] = list.slice(-QUEUED_PER_TARGET)
+  }
+  return Object.keys(out).length ? out : null
+}
+let queuedTimer = null
+function putQueued() {
+  if (!queued) return
+  const v = myQueued()
+  if (JSON.stringify(v) !== JSON.stringify(queued.get(selfUserId) ?? null)) return queued.set(v)
+}
+export function publishQueued() {
+  clearTimeout(queuedTimer)
+  queuedTimer = setTimeout(() => { Promise.resolve(putQueued()).catch(() => {}) }, ms(120))
+}
+// Leaving: give every waiting tap an id and publish at once, so the others can deliver them
+export async function sealAndPublish() {
+  for (const id of [...pending.keys()]) sealPending(id, true)
+  saveOutbox()
+  clearTimeout(queuedTimer)
+  try { await putQueued() } catch {}
+}
+// A player's record as it will be once queued changes land (mine and other phones'), so taps show
+// at once and never jump back while the network catches up. pend: those changes; queuedLife: their
+// net life change.
 export function project(id, p) {
   if (!p) return p
-  const pend = unconfirmed(id)
+  const pend = [...queuedByOthers(id, p), ...unconfirmed(id)]
   if (!pend.length) return p
   const s = pend.reduce(applyChange, p)
   return {...p, ...s, pend, queuedLife: pend.filter(op => kindOf(op) === 'life').reduce((n, op) => n + op.d, 0)}
@@ -44,23 +101,25 @@ export function project(id, p) {
 export const outboxKey = () => `biorhythm:outbox:${roomCode}`
 export function saveOutbox() {
   if (!roomCode) return
-  store.set(outboxKey(), {pending: [...pending], outbox: [...outbox].map(([id, o]) => [id, {...o, sending: false}]),
-    ops: [...ops].map(([id, list]) => [id, [...list]])})
+  store.set(outboxKey(), {pending: [...pending], ops: [...ops].map(([id, list]) => [id, [...list]])})
+  publishQueued()
 }
 // Everything queued for other players belongs to the game it was made in
 export function clearQueues() {
-  pending.clear(); outbox.clear(); ops.clear(); settled.clear(); saveOutbox()
+  pending.clear(); pendingAt.clear(); ops.clear(); settled.clear(); saveOutbox()
 }
 // A player who left for good: drop what was queued for them
 export function forgetQueues(id) {
-  pending.delete(id); outbox.delete(id); ops.delete(id); settled.delete(id); saveOutbox()
+  pending.delete(id); pendingAt.delete(id); ops.delete(id); settled.delete(id); saveOutbox()
 }
 export function loadOutbox() {
   const o = store.get(outboxKey(), null)
-  pending.clear(); outbox.clear(); ops.clear(); settled.clear()
+  pending.clear(); pendingAt.clear(); ops.clear(); settled.clear()
   for (const [id, d] of o?.pending ?? []) pending.set(id, d)
-  for (const [id, x] of o?.outbox ?? []) outbox.set(id, x)
   for (const [id, list] of o?.ops ?? []) ops.set(id, list)
+  // Saved by an older version: its one life change in flight goes first
+  for (const [id, x] of o?.outbox ?? []) if (x?.rid) ops.set(id, [{kind: 'life', d: x.d, rid: x.rid, epoch: x.epoch, rv: x.rv}, ...(ops.get(id) ?? [])])
+  publishQueued()
 }
 // One request to another phone, timed as a span: how long phone-to-phone changes take, and how
 // they end (applied, refused, later, or no answer)
@@ -81,47 +140,36 @@ export const peerOf = id => Object.entries(room?.getPeers() ?? {}).filter(([, p]
 export function sendAdjust(id, d) {
   if (!Number.isInteger(d) || !d) return
   pending.set(id, (pending.get(id) ?? 0) + d)
+  pendingAt.set(id, Date.now())
   saveOutbox()
   redraw()
   flushPending(id)
 }
-export async function flushPending(id) {
-  if (!adjust || (!me && !tableMode)) return
-  let o = outbox.get(id)
-  if (o?.sending) return // one request at a time per player; new taps batch up in pending
-  if (!o) {
-    const d = pending.get(id)
-    if (!d) return
-    // Never ask for more than the receiver accepts in one go; the rest waits its turn
+// Give the taps waiting for a player an id, so they can be sent (and delivered by others). While
+// a change to them is on its way, more taps keep adding up and go next as one. While they're
+// asleep, taps add up until there's a pause, then wait with an id.
+function sealPending(id, force = false) {
+  let d = pending.get(id)
+  if (!d) return
+  const list = ops.get(id) ?? []
+  if (!force && (peerOf(id) ? list.sending : Date.now() - (pendingAt.get(id) ?? 0) < ms(1000))) return
+  while (d) {
+    // Never ask for more than the receiver accepts in one go; the rest goes as further changes
     const part = Math.max(-200, Math.min(200, d))
-    pending.set(id, d - part)
-    if (!pending.get(id)) pending.delete(id)
-    o = {d: part, ...stamp()}
-    outbox.set(id, o)
-    saveOutbox()
+    list.push({kind: 'life', d: part, ...stamp()})
+    d -= part
   }
-  // Their record already lists it: it landed, even if the reply was lost or late
-  const landed = () => (playerRec(id)?.rids || []).includes(o.rid)
-  const peer = peerOf(id)
-  if (!peer && !landed()) return
-  o.sending = true
-  let res
-  if (landed()) res = true
-  else try { res = await askPeer('life', () => adjust.request({to: id, d: o.d, rid: o.rid, epoch: o.epoch, rv: o.rv}, {target: peer, timeoutMs: ms(3000)})) } catch {}
-  if (res !== true && res !== false && landed()) res = true
-  o.sending = false
-  if (outbox.get(id) !== o) return // cleared by a reset or revert meanwhile
-  // true = applied (or already applied); false = refused for good; anything else = try again later
-  if (res === true) {
-    // Confirmed, but the owner's new total may arrive a moment later: keep showing it until then
-    settled.set(id, [...(settled.get(id) || []), {rid: o.rid, op: {kind: 'life', d: o.d}, at: Date.now()}])
-  }
-  if (res === true || res === false) outbox.delete(id)
+  pending.delete(id); pendingAt.delete(id)
+  ops.set(id, list)
   saveOutbox()
-  redraw()
-  if (res === true && (pending.get(id) || outbox.get(id))) flushPending(id)
+}
+export function flushPending(id) {
+  if (!adjust || (!me && !tableMode)) return
+  sealPending(id)
+  flushOps(id)
 }
 export function sendOp(id, op) {
+  sealPending(id, !ops.get(id)?.sending) // taps made before this change go before it
   const list = ops.get(id) ?? []
   list.push({...op, ...stamp()})
   ops.set(id, list)
@@ -133,30 +181,73 @@ export async function flushOps(id) {
   const list = ops.get(id)
   if (!list?.length || !adjust || list.sending) return
   const op = list[0]
-  const landed = () => (playerRec(id)?.rids || []).includes(op.rid) // see flushPending
+  // Their record already lists it: it landed, even if the reply was lost or late, or another
+  // phone delivered it for me
+  const landed = () => (playerRec(id)?.rids || []).includes(op.rid)
   const peer = peerOf(id)
   if (!peer && !landed()) return
   list.sending = true
   let res
   if (landed()) res = true
-  else try { res = await askPeer(kindOf(op), () => adjust.request({to: id, ...op}, {target: peer, timeoutMs: ms(3000)})) } catch {}
+  else try { res = await askPeer(kindOf(op), () => adjust.request({to: id, ...wireOp(op), rid: op.rid, epoch: op.epoch, rv: op.rv}, {target: peer, timeoutMs: ms(3000)})) } catch {}
   if (res !== true && res !== false && landed()) res = true
   list.sending = false
   if (ops.get(id) !== list) return // replaced by a reset, revert or reload meanwhile (#3)
-  // Confirmed: keep showing it until their record includes it, like a life change
+  // true = applied (or already applied); false = refused for good; anything else = try again later.
+  // Confirmed, but the owner's new total may arrive a moment later: keep showing it until then.
   if (res === true) settled.set(id, [...(settled.get(id) || []), {rid: op.rid, op, at: Date.now()}])
   if (res === true || res === false) list.shift()
   if (!list.length) ops.delete(id)
-  else if (res === true) flushOps(id)
   saveOutbox()
   redraw()
+  if (res === true) flushPending(id) // the next change, and any taps that added up meanwhile
+}
+
+// Delivering for others. A change waits for its sender and its player to be awake at the same
+// time, which can take long at a real table where phones sleep all the time (or never happen, if
+// the sender left). Every phone publishes its queue (see myQueued), so whoever is awake with the
+// player delivers what an absent sender queued: the table if there is one, else any phone. Each
+// change has its id, so the player applies it once however many phones deliver it. Commander
+// damage from a phone can only come from that phone (see onAdjustRequest), so only the table,
+// which may record damage for anyone, delivers it for others.
+const relayTried = new Map() // rid -> when I last tried to deliver it (or Infinity: refused)
+async function relayQueued() {
+  if (!adjust || (!me && !tableMode) || !selfUserId) return
+  const online = new Set(Object.values(room?.getPeers() ?? {}).map(p => p.userId))
+  if (!tableMode && [...online].some(u => role?.get(u) === 'table')) return // the table does it
+  const now = Date.now(), epoch = currentEpoch()
+  for (const from of peerIds('queued')) {
+    if (from === selfUserId || online.has(from)) continue // its sender is here and delivers its own
+    const q = peerVal('queued', from)
+    if (!q || typeof q !== 'object' || Array.isArray(q)) continue
+    let waiting = 0
+    for (const to of Object.keys(q).slice(0, QUEUED_TARGETS)) {
+      const rec = playerRec(to)
+      const list = othersQueue(from, to, rec).filter(op => op.rid && op.epoch >= epoch)
+      waiting += list.length
+      const peer = to !== selfUserId && peerOf(to)
+      if (!peer) continue
+      for (const op of list) {
+        if (op.kind === 'cmd' && !tableMode) continue
+        if (now - (relayTried.get(op.rid) ?? 0) < ms(6000)) continue
+        relayTried.set(op.rid, now)
+        let res
+        try { res = await askPeer(kindOf(op), () => adjust.request({to, ...wireOp(op), rid: op.rid, epoch: op.epoch, rv: op.rv, for: from}, {target: peer, timeoutMs: ms(3000)})) } catch {}
+        if (res === false) relayTried.set(op.rid, Infinity)
+        if (res !== true && res !== false) break // they're busy or gone: keep the order, try again later
+      }
+    }
+    // Everything it queued has landed (or belongs to an old game): stop remembering it
+    if (!waiting) forgetSeen('queued', from)
+  }
+  if (relayTried.size > 500) for (const [rid, at] of relayTried) if (now - at > 60000) relayTried.delete(rid)
 }
 
 // Retry queued changes every few seconds (covers a peer that dropped mid-request)
 setInterval(() => {
   if (!room) return
-  for (const id of new Set([...pending.keys(), ...outbox.keys()])) flushPending(id)
-  for (const id of ops.keys()) flushOps(id)
+  for (const id of new Set([...pending.keys(), ...ops.keys()])) flushPending(id)
+  relayQueued()
 }, ms(3000))
 
 // Request ids I've already applied, so a resent change is confirmed without applying it twice
@@ -230,7 +321,10 @@ export function onAdjustRequest(msg, ctx) {
   // M5: each phone gets a budget of changes per few seconds; past it, it's asked to wait
   if (!spendBudget(ctx.userId)) return 'later'
   alreadyApplied(msg.rid)
-  const by = role?.get(ctx.userId) === 'table' ? 'Table' : playerRec(ctx.userId)?.name ?? 'Someone'
+  // Delivered for an absent sender: their name goes in the Log
+  const sender = typeof msg.for === 'string' && msg.for !== selfUserId && (role?.get(msg.for) === 'table' || peerVal('role', msg.for) === 'table' || playerRec(msg.for)) ? msg.for : ctx.userId
+  const by = role?.get(sender) === 'table' || peerVal('role', sender) === 'table' ? 'Table' : playerRec(sender)?.name ?? 'Someone'
+
   // Published with my record, so the sender knows when my total includes its change
   noteRid(ctx.userId, msg.rid)
   applyOp({kind: msg.kind, d: msg.d, src: msg.src, i: msg.i, srcName: typeof msg.srcName === 'string' ? msg.srcName.slice(0, 40) : undefined}, by)

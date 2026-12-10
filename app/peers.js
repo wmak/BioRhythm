@@ -4,20 +4,20 @@ import {clamp} from '../rules.js'
 import {$, DEFAULT_LIFE, HIST_PEER_MAX, cleanColor, cleanText, listOf, ms, shortCmd, store} from './env.js'
 import {myArt} from './prefs.js'
 import {RIDS_MAX, RID_RE, forgetQueues, project} from './queues.js'
-import {FUTURE_MS, art, cleanRestore, cleanRevert, game, hist, me, okLife, players, redraw, role, room, roomCode, saneStamp, selfUserId, tseats} from './sync.js'
+import {FUTURE_MS, art, cleanRestore, cleanRevert, game, hist, me, okLife, players, queued, redraw, role, room, roomCode, saneStamp, selfUserId, tseats} from './sync.js'
 import {isLocal, tableGame} from './table.js'
 
 // Trystero forgets everything a phone published (its Log, art, role, the table's seats) as soon
 // as that phone drops off, e.g. when it sleeps. So the last value seen from each phone is kept,
 // per room and across refreshes, like `known` keeps player records, until it leaves for good.
-export const PEER_STATES = ['hist', 'art', 'role', 'tseats']
+export const PEER_STATES = ['hist', 'art', 'role', 'tseats', 'queued']
 export const PEERS_SEEN_MAX = 16 // phones remembered per kind; the first ones seen win (M4)
 export const emptySeen = () => Object.fromEntries(PEER_STATES.map(n => [n, {}]))
 export let lastSeen = emptySeen()
 export let lastSeenTimer = null
 export const forgetAllPeers = () => { lastSeen = emptySeen() }
 export const lastSeenKey = () => `biorhythm:peers:${roomCode}`
-export const liveState = name => ({hist, art, role, tseats})[name]
+export const liveState = name => ({hist, art, role, tseats, queued})[name]
 export function loadLastSeen() {
   const o = store.get(lastSeenKey(), null)
   lastSeen = Object.fromEntries(PEER_STATES.map(n => [n, o?.[n] && typeof o[n] === 'object' && !Array.isArray(o[n]) ? o[n] : {}]))
@@ -32,17 +32,26 @@ export function rememberPeer(name, v, ctx) {
   clearTimeout(lastSeenTimer)
   lastSeenTimer = setTimeout(() => { if (roomCode) store.set(lastSeenKey(), lastSeen) }, ms(1000))
 }
-export function forgetPeer(id) {
-  for (const n of PEER_STATES) delete lastSeen[n][id]
+// keep: values still needed after they've gone (what they queued for others is still delivered)
+export function forgetPeer(id, keep = []) {
+  for (const n of PEER_STATES) if (!keep.includes(n)) delete lastSeen[n][id]
+  if (roomCode) store.set(lastSeenKey(), lastSeen)
+}
+export function forgetSeen(name, id) {
+  if (lastSeen[name]?.[id] === undefined) return
+  delete lastSeen[name][id]
   if (roomCode) store.set(lastSeenKey(), lastSeen)
 }
 // A phone's published value: live if it's here, else the last one seen
 export function peerVal(name, id) {
+  // Gone for good (see markGone): what they published still lingers until their connection closes,
+  // but counts for nothing; only what they queued for others is still delivered
+  if (gone[id] !== undefined && name !== 'queued') return undefined
   const st = liveState(name)
   if (st && (st.has ? st.has(id) : st.get(id) != null)) return st.get(id)
   return id === selfUserId ? st?.get(id) : lastSeen[name][id]
 }
-export const peerIds = name => [...new Set([...Object.keys(liveState(name)?.getAll() ?? {}), ...Object.keys(lastSeen[name])])]
+export const peerIds = name => [...new Set([...Object.keys(liveState(name)?.getAll() ?? {}), ...Object.keys(lastSeen[name])])].filter(id => name === 'queued' || gone[id] === undefined)
 export const isTable = id => peerVal('role', id) === 'table'
 
 export function histOf(id) {
@@ -132,6 +141,7 @@ export function allPlayers() {
   for (const [id, p] of Object.entries(known)) out[id] = cleanRec(p)
   for (const [id, p] of Object.entries(live)) if (p) out[id] = cleanRec(p)
   delete out[selfUserId]
+  for (const id of Object.keys(gone)) delete out[id] // a leaver's record lingers until they've gone
   for (const id of Object.keys(out)) {
     if (!out[id] || isTable(id)) { delete out[id]; continue }
     out[id] = project(id, asOfNow(out[id]))
@@ -139,14 +149,6 @@ export function allPlayers() {
   return Object.fromEntries(Object.entries(out).slice(0, OTHERS_MAX))
 }
 export const playerRec = id => asOfNow(cleanRec(players?.get(id) ?? known[id]))
-// #11: forget a player who isn't coming back (e.g. they cleared their browser and rejoined)
-export function forgetPlayer(id) {
-  forgetPeer(id)
-  delete known[id]
-  saveKnown()
-  forgetQueues(id)
-  redraw()
-}
 // Players who left on purpose. Their goodbye only reaches the phones connected at that moment,
 // so each phone keeps the list (per room) and passes it on to every phone that joins or wakes up.
 // A player who comes back (same browser, same id) shows up live again and clears it.
@@ -164,9 +166,9 @@ const onlineIds = () => new Set(Object.values(room?.getPeers() ?? {}).map(p => p
 export function markGone(id, t, direct = false) {
   if (typeof id !== 'string' || !id || id.length > 64 || id === selfUserId || !saneStamp(t)) return false
   if (!direct && (onlineIds().has(id) || (liveAt.get(id) ?? 0) > t)) return false
-  const had = !!known[id] || PEER_STATES.some(n => lastSeen[n][id] !== undefined)
+  const had = !!known[id] || PEER_STATES.some(n => n !== 'queued' && lastSeen[n][id] !== undefined)
   forgetQueues(id)
-  forgetPeer(id)
+  forgetPeer(id, ['queued'])
   delete known[id]
   saveKnown()
   if (!(gone[id] >= t)) {

@@ -213,3 +213,16 @@ Rules that keep this working:
 - Each phone now keeps a per-room list of who left (`biorhythm:gone:CODE`, `gone`/`markGone`/`takeGone`/`noteLive` in `app/peers.js`) and sends it on the `gone` action to everyone who joins or wakes (in `shareRelay`). The leaver waits 400 ms after `bye` before closing so the goodbye goes out.
 - A player who comes back with the same browser (same id) shows up live and is taken off the list. A list entry is ignored for a player this phone has seen live since they left.
 - Tests: `tests/leaving.spec.mjs`.
+
+## Queued changes are shared
+- A change to a sleeping player used to show only on the phone that made it; the table and other phones saw it only once the player woke.
+- Every phone (and the table) now publishes what it has queued on the `queued` user state (`publishQueued` in `app/queues.js`, called from `saveOutbox`). `project()` adds others' queued changes (`queuedByOthers`), skipping any whose request id the player's record already lists, any from another game (epoch), and never on the player's own phone. `queued` is in `PEER_STATES`, so a sleeping sender's queue is remembered too.
+- Tests: `tests/queued-shared.spec.mjs`.
+
+## Delivering for absent senders; table goodbye; Remove for everyone
+- `outbox` is gone: life taps add up in `pending`, then get an id and join `ops` (one FIFO per player, all kinds). While the player is online, taps batch while a change is in flight; while they're asleep, taps get their id after a 1 s pause (`sealPending`). Old saved `outbox` entries are moved into `ops` on load.
+- `relayQueued` (every few seconds): whoever is awake with a player delivers changes an absent sender published in its `queued` state, with the original id (so the change applies once) and `for: sender` (the Log names the sender). The table does it if present, else any phone. Commander damage is relayed only by the table (phones can only deal damage from their own commander).
+- Leaving (`sayBye`): ids for waiting taps, publish the queue, then `bye`. Others keep a leaver's remembered `queued` (`forgetPeer(id, ['queued'])`) so it's still delivered; it's dropped once everything in it has landed.
+- The table says goodbye on exit too, so phones drop its seats. Values from a gone id are ignored at once (`peerVal`, `peerIds`, `allPlayers`), even while their connection lingers. A table that comes back clears its entry (role counts as seen live).
+- Menu "Remove X" now uses `removePlayer`, which marks them gone and sends it to everyone. If they really come back, they show up again.
+- Tests: `tests/absent-senders.spec.mjs`.

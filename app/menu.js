@@ -4,8 +4,8 @@ import {myRollName} from './dice.js'
 import {$, DEFAULT_LIFE, obs} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
-import {allPlayers, currentEpoch, forgetPlayer, onlineUsers} from './peers.js'
-import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
+import {allPlayers, currentEpoch, onlineUsers} from './peers.js'
+import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, removePlayer, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
 import {myRelay, relayFor, setMyRelay, testRelay} from './relay.js'
 import {tableAdopt, tableGame, tableMode} from './table.js'
 
@@ -107,7 +107,7 @@ export function renderAsleep() {
     b.append(`Remove ${p.name}`)
     const sm = document.createElement('small'); sm.textContent = "Asleep or gone. Remove them if they're not coming back."
     b.append(sm)
-    b.onclick = () => { if (confirm(`Remove ${p.name} from this phone's game?`)) { forgetPlayer(id); renderAsleep() } }
+    b.onclick = () => { if (confirm(`Remove ${p.name} from this game? Every phone will drop them.`)) { removePlayer(id); renderAsleep() } }
     return b
   }))
 }

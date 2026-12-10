@@ -11,7 +11,7 @@ import {renderHistory} from './log.js'
 import {KNOWN_MAX, PEER_STATES, gone, goneKey, loadGone, markGone, noteLive, takeGone, allTableSeats, cleanRec, currentEpoch, forgetAllPeers, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, lastSeenTimer, liveState, loadLastSeen, onlineUsers, playerRec, recentDelta, rememberPeer, saveKnown, setKnown} from './peers.js'
 import {breakCalled, checkCallback, renderCmd, renderDuel, renderMe, renderOthers, updateStatus} from './player.js'
 import {myArt, myColor, myCommanders, myName, setMyName} from './prefs.js'
-import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbox, onAdjustRequest, ops, outbox, outboxKey, pending, ridLog, setRidLog, settled} from './queues.js'
+import {appliedKey, clearQueues, flushOps, flushPending, forgetQueues, loadOutbox, onAdjustRequest, ops, outboxKey, pending, ridLog, sealAndPublish, setRidLog, settled} from './queues.js'
 import {localSnap, locals, logTable, renderTable, saveTable, setTableRevert, startTable, tableEvents, tableGame, tableMode, tableRevert, tableStart} from './table.js'
 
 // Relay servers, if any are set up (see relay.js). ?relay forbids direct connections, for checking
@@ -51,6 +51,7 @@ export function shareRelay() {
 export let bye = null // action: tell others I left on purpose (vs. phone asleep)
 export let role = null // per-user state: 'table' for a table display phone
 export let tseats = null // per-user state: the table's own seats (people without a phone)
+export let queued = null // per-user state: changes this phone has queued for other players (see queues.js)
 export let roomCode = null
 export let me = null
 export let selfUserId = null // this phone's id in the room, once the network has said what it is
@@ -123,6 +124,8 @@ export function openRoom(code, readyCb) {
   hist = room.makeUserState('hist', [], {maxBytes: 14000, validate: v => Array.isArray(v)})
   role = room.makeUserState('role', null, {validate: v => v === null || v === 'table'})
   tseats = room.makeUserState('tseats', null, {validate: v => v === null || (Array.isArray(v) && v.length <= 12)})
+  queued = room.makeUserState('queued', null, {maxBytes: 12000, validate: v => v === null || obj(v)})
+  queued.onChange((_, ctx) => { if (!ctx.self) redraw() })
   bye = room.makeAction('bye')
   adjust = room.makeAction('adjust', {kind: 'request'})
   // A device that joined by typing the code has no relay details (they travel in the link). If
@@ -134,7 +137,9 @@ export function openRoom(code, readyCb) {
   loadGone()
   bye.onMessage((_, ctx) => { if (markGone(ctx.userId, Date.now(), true)) redraw() })
   goneNews.onMessage(list => { if (roomCode === code && takeGone(list)) redraw() })
-  players.onChange((v, ctx) => { if (v && !ctx.self && !ctx.removed && typeof ctx.userId === 'string') noteLive(ctx.userId) })
+  const seenLive = (v, ctx) => { if (v && !ctx.self && !ctx.removed && typeof ctx.userId === 'string') noteLive(ctx.userId) }
+  players.onChange(seenLive)
+  role.onChange(seenLive) // a table publishes no player record, only its role
   loadLastSeen()
   for (const name of PEER_STATES) liveState(name).onChange((v, ctx) => rememberPeer(name, v, ctx))
   gameReady = false
@@ -366,10 +371,10 @@ export function publish() {
 export async function closeRoom() {
   rejoining = false
   const r = room
-  room = players = game = art = hist = adjust = bye = role = tseats = relayNews = goneNews = null
+  room = players = game = art = hist = adjust = bye = role = tseats = queued = relayNews = goneNews = null
   clearTimeout(readyTimer)
   gameReady = false
-  pending.clear(); outbox.clear(); ops.clear(); settled.clear()
+  pending.clear(); ops.clear(); settled.clear()
   setKnown({})
   clearTimeout(lastSeenTimer)
   forgetAllPeers()
@@ -381,12 +386,25 @@ export async function switchGame() {
   me = null
   roomCode = null
 }
-export async function leaveGame() {
-  $('menu-sheet').close()
+// Saying goodbye: what I queued for others is published first, so the others can still deliver it
+export async function sayBye() {
   try {
+    await sealAndPublish()
     await bye?.send({})
     await new Promise(r => setTimeout(r, ms(400))) // let the goodbye go out before the connections close
   } catch {}
+}
+// Remove a player who isn't coming back (e.g. they cleared their browser and rejoined) from this
+// game on every phone, not just this one (#11)
+export function removePlayer(id) {
+  const t = Date.now()
+  markGone(id, t, true)
+  if (goneNews) Promise.resolve(goneNews.send({[id]: t})).catch(() => {})
+  redraw()
+}
+export async function leaveGame() {
+  $('menu-sheet').close()
+  await sayBye()
   for (const k of [myKey(), knownKey(), outboxKey(), gameKey(), appliedKey(), lastSeenKey(), goneKey()]) store.del(k)
   await closeRoom()
   me = null // #12: nothing should write to the old room after leaving
@@ -464,8 +482,7 @@ export function onPlayerChange(value, ctx) {
   if (value && (known[ctx.userId] || Object.keys(known).length < KNOWN_MAX)) { known[ctx.userId] = value; saveKnown() }
   if (value?.epoch > me.epoch) adoptEpoch(value.epoch, value.start, value.restoreOf, value.restoreOf?.by)
   if (value?.epoch === me.epoch) {
-    for (const id of outbox.keys()) flushPending(id)
-    for (const id of ops.keys()) flushOps(id)
+    for (const id of new Set([...pending.keys(), ...ops.keys()])) flushPending(id)
   }
   if (value) adoptMode(value.ledger, value.ledgerAt)
   if (value?.revert) applyRevert(value.revert) // a revert I missed in the shared state (#1)

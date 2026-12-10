@@ -7,11 +7,11 @@ import {bindHold, tileTap} from './input.js'
 import {cleanCode, lobbyByLink, randomCode} from './lobby.js'
 import {renderHistory} from './log.js'
 import {openReset, openShare} from './menu.js'
-import {KNOWN_MAX, allPlayers, artOf, cleanRec, cmdLabel, forgetPeer, gameEpoch, known, knownKey, lastSeenKey, onlineUsers, saveKnown, setKnown} from './peers.js'
+import {KNOWN_MAX, allPlayers, artOf, cleanRec, cmdLabel, forgetPeer, gameEpoch, goneKey, known, knownKey, lastSeenKey, onlineUsers, saveKnown, setKnown} from './peers.js'
 import {updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import {clearQueues, forgetQueues, loadOutbox, outboxKey, sendAdjust, sendOp} from './queues.js'
-import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats, shareRelay} from './sync.js'
+import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats, shareRelay, sayBye} from './sync.js'
 
 // ---------- Table display ----------
 // A phone that sits in the middle of the table: hosts the game, shows every player's life,
@@ -185,9 +185,12 @@ export function startTable(code, startLife) {
 }
 
 export async function leaveTable() {
+  await sayBye() // so the phones stop showing this table's seats
   store.del('biorhythm:tableRoom')
   store.del(outboxKey())
   store.del(lastSeenKey())
+  store.del(goneKey())
+  store.del(knownKey())
   await closeRoom()
   tableMode = false
   arranging = false
