@@ -1,12 +1,12 @@
 // The share sheet, the menu, reset, and sheet close buttons.
 import qrcode from '../vendor/qrcode.js'
 import {myRollName} from './dice.js'
-import {$, DEFAULT_LIFE} from './env.js'
+import {$, DEFAULT_LIFE, obs} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
 import {allPlayers, currentEpoch, forgetPlayer, onlineUsers} from './peers.js'
 import {adoptEpoch, game, leaveGame, me, nextStamp, redraw, roomCode, roomUrl, setGame, setMode, rejoin} from './sync.js'
-import {myRelay, relayFor, setMyRelay} from './relay.js'
+import {myRelay, relayFor, setMyRelay, testRelay} from './relay.js'
 import {tableAdopt, tableGame, tableMode} from './table.js'
 
 // ---------- Share sheet ----------
@@ -31,7 +31,23 @@ function paintRelay(note) {
   $('relay-pass').value = mine?.pass ?? ''
   $('relay-clear').disabled = !mine
   $('relay-toggle').textContent = used ? 'Relay is on · change' : "Players can't connect? Add a relay"
-  $('relay-status').textContent = note ?? (used && !mine ? 'This game uses relay details from its invite link.' : used ? 'Relay is on. Share the link or QR code again so the others get it.' : '')
+  $('relay-status').textContent = note ?? (used && !mine ? 'This game uses relay details from another player or its invite link.' : used ? 'Relay is on. Share the link or QR code again so the others get it.' : '')
+  if (used) checkRelay()
+}
+// Says whether the relay really works from this device, since "on" only means details are saved
+let relayCheck = 0
+async function checkRelay() {
+  const mine = ++relayCheck, el = $('relay-check')
+  el.className = 'hint relay-check'
+  el.textContent = 'Checking the relay…'
+  const result = await testRelay(roomCode)
+  if (mine !== relayCheck) return
+  el.classList.add(result === 'ok' ? 'good' : 'bad')
+  el.textContent = result === 'ok' ? '✓ The relay works from this device.'
+    : result === 'refused' ? '✗ The relay server answered but refused this username or password. Check them against your provider (and that the account has data left).'
+    : result === 'unreachable' ? "✗ This device can't reach the relay. Check the server name (for Metered it looks like global.relay.metered.ca, not the stun one), or this network may block it."
+    : ''
+  obs.log(result === 'ok' ? 'info' : 'warn', 'relay check', {'relay.result': result, 'app.mode': tableMode ? 'table' : 'player'})
 }
 $('relay-toggle').onclick = () => {
   const box = $('relay-box')

@@ -51,3 +51,34 @@ export function takeRelayFromLink(code, part) {
   store.set(roomKey(code), r)
   return JSON.stringify(relayFor(code)) !== before
 }
+
+// Relay details passed on by another player already in the game (see shareRelay in sync.js).
+// Taken only by a phone that has none for this game. Returns true if it took them, so the
+// caller reconnects to use them.
+export function takeRelayFromPeer(code, r) {
+  if (!code || relayFor(code) || !ok(r)) return false
+  store.set(roomKey(code), {host: r.host, user: r.user, pass: r.pass})
+  return true
+}
+
+// Asks the relay for an address, which proves the server name, username and password all work
+// from this network. Resolves to 'ok', 'refused' (wrong username or password), 'unreachable'
+// (wrong server name, or this network blocks it) or 'none' (no relay set up).
+export function testRelay(code, timeoutMs = 8000) {
+  const servers = relayServers(code)
+  if (!servers.length || !window.RTCPeerConnection) return Promise.resolve('none')
+  return new Promise(resolve => {
+    let pc, refused = false, done = false
+    const finish = result => { if (done) return; done = true; clearTimeout(timer); try { pc?.close() } catch {} ; resolve(result) }
+    const timer = setTimeout(() => finish(refused ? 'refused' : 'unreachable'), timeoutMs)
+    try {
+      pc = new RTCPeerConnection({iceServers: servers, iceTransportPolicy: 'relay'})
+      pc.createDataChannel('check')
+      pc.onicecandidate = e => { if (e.candidate?.candidate.includes(' typ relay')) finish('ok') }
+      // The server answered but wouldn't give an address: browsers report 400 to 403 or an "allocate" error
+      pc.onicecandidateerror = e => { if ((e.errorCode >= 400 && e.errorCode <= 403) || /allocate|unauthor|credential|forbidden/i.test(e.errorText ?? '')) refused = true }
+      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') finish(refused ? 'refused' : 'unreachable') }
+      pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => finish('unreachable'))
+    } catch { finish('unreachable') }
+  })
+}

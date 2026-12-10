@@ -1,7 +1,7 @@
 // The game itself: joining and leaving a room, my own record and Log, resets, restores,
 // reverts, the shared game state, and staying connected.
 import {getRelaySockets, joinRoom} from '../vendor/trystero.js'
-import {relayInLink, relayServers} from './relay.js'
+import {relayFor, relayInLink, relayServers, takeRelayFromPeer} from './relay.js'
 import {clamp, validChange, countersOf, applyChange} from '../rules.js'
 import {publishArt} from './art.js'
 import {loadSeen, showFirst, showRoll} from './dice.js'
@@ -35,6 +35,16 @@ export let game = null // shared state: {start, epoch}
 export let art = null // per-user state: [artA | null, artB | null], Scryfall image addresses
 export let hist = null // per-user state: my life history
 export let adjust = null // action: ask another phone to change its own life
+let relayNews = null // action: pass relay details to players who joined without them
+// Called whenever someone joins: tell them the relay details, if this phone has any
+export function shareRelay() {
+  const tell = () => {
+    const r = roomCode && relayFor(roomCode)
+    if (r && relayNews) Promise.resolve(relayNews.send(r)).catch(() => {})
+  }
+  tell()
+  setTimeout(tell, ms(2000)) // once more, in case the newcomer wasn't listening yet
+}
 export let bye = null // action: tell others I left on purpose (vs. phone asleep)
 export let role = null // per-user state: 'table' for a table display phone
 export let tseats = null // per-user state: the table's own seats (people without a phone)
@@ -112,6 +122,11 @@ export function openRoom(code, readyCb) {
   tseats = room.makeUserState('tseats', null, {validate: v => v === null || (Array.isArray(v) && v.length <= 12)})
   bye = room.makeAction('bye')
   adjust = room.makeAction('adjust', {kind: 'request'})
+  // A device that joined by typing the code has no relay details (they travel in the link). If
+  // it reaches even one player who has them, that player passes them on and it reconnects with
+  // the relay, which lets it reach everyone else.
+  relayNews = room.makeAction('relay')
+  relayNews.onMessage(r => { if (roomCode === code && takeRelayFromPeer(code, r)) { obs.log('info', 'relay received from a player'); rejoin() } })
   loadLastSeen()
   for (const name of PEER_STATES) liveState(name).onChange((v, ctx) => rememberPeer(name, v, ctx))
   gameReady = false
@@ -218,7 +233,7 @@ export function startGame(code, startLife, ledger = false) {
   }
 
   players.onChange(onPlayerChange)
-  room.onUserJoin(({userId}) => { reassertGame(); flushPending(userId); flushOps(userId); updateStatus() })
+  room.onUserJoin(({userId}) => { shareRelay(); reassertGame(); flushPending(userId); flushOps(userId); updateStatus() })
   room.onUserLeave(updateStatus)
   room.onError?.(err => console.warn('room error', err))
 
@@ -344,7 +359,7 @@ export function publish() {
 export async function closeRoom() {
   rejoining = false
   const r = room
-  room = players = game = art = hist = adjust = bye = role = tseats = null
+  room = players = game = art = hist = adjust = bye = role = tseats = relayNews = null
   clearTimeout(readyTimer)
   gameReady = false
   pending.clear(); outbox.clear(); ops.clear(); settled.clear()

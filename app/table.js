@@ -11,7 +11,7 @@ import {KNOWN_MAX, allPlayers, artOf, cleanRec, cmdLabel, forgetPeer, gameEpoch,
 import {updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import {clearQueues, forgetQueues, loadOutbox, outboxKey, sendAdjust, sendOp} from './queues.js'
-import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats} from './sync.js'
+import {HIST_GROUP_MS, STANDIN_EPOCH, applyRevert, art, bye, checkClock, cleanRestore, cleanRevert, closeRoom, game, gameBase, gameReady, hist, keepAwake, markGameReady, networkDown, okLife, openRoom, players, put, releaseWake, role, room, roomCode, saneStamp, selfUserId, setGame, setRoomCode, snaps, tseats, shareRelay} from './sync.js'
 
 // ---------- Table display ----------
 // A phone that sits in the middle of the table: hosts the game, shows every player's life,
@@ -171,7 +171,7 @@ export function startTable(code, startLife) {
   })
   art.onChange(() => renderTable())
   role.onChange(() => renderTable())
-  room.onUserJoin(() => { reassert(); renderTable() })
+  room.onUserJoin(() => { shareRelay(); reassert(); renderTable() })
   room.onUserLeave(() => renderTable())
 
   $('lobby').hidden = true
