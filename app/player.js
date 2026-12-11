@@ -456,7 +456,6 @@ export function renderDealt() {
       const lo = document.createElement('span'); lo.className = 'cmd-chip-h minus'; lo.textContent = '−'
       const val = document.createElement('span'); val.className = 'cmd-chip-val'; val.textContent = v
       const lbl = mine === 2 ? cmdLabel(me.cmdNames, i, mine) : ''
-      artBg(chip, myArt[i]?.thumb, true)
       if (lbl) { const l = document.createElement('span'); l.className = 'cmd-chip-lbl'; l.textContent = lbl; chip.append(l) }
       const hi = document.createElement('span'); hi.className = 'cmd-chip-h plus'; hi.textContent = '+'
       chip.append(lo, val, hi)
