@@ -110,3 +110,20 @@ test('a sound when someone else changes my life: off until turned on in the Menu
   await openMenu(a)
   await expect(a.locator('#menu-sound')).toHaveText('Sound: On')
 })
+
+test('Colour & art changes my name during a game, and others see it', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Bob')
+  const code = await host(a)
+  await join(b, code)
+  await openMenu(a)
+  await a.locator('#menu-look').click()
+  await expect(a.locator('#look-name')).toHaveValue('Ann')
+  await a.locator('#look-name').fill('Annie')
+  await expect(card(b, 'Annie')).toBeVisible()
+  await expect(a.locator('#me-name')).toHaveText('Annie')
+  await closeSheet(a, 'look-sheet')
+  // Kept for next time, on the home page too
+  await a.reload()
+  await expect(a.locator('#me-name')).toHaveText('Annie')
+  await a.evaluate(() => localStorage.getItem('biorhythm:name')).then(n => expect(JSON.parse(n)).toBe('Annie'))
+})

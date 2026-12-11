@@ -1091,3 +1091,18 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .conn-text span { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .conn.down { border-color: var(--danger); }
 .conn.down b { color: var(--danger); }
+
+/* ---------- Names in a player's colour stay readable, whatever the colour ----------
+   Each gets a halo of the opposite lightness: dark for light colours (as before), light for dark
+   ones, so even a black name reads on the black screen or over commander art. (Browsers without
+   relative colours keep the dark shadows above.) */
+@supports (color: oklch(from red l c h)) {
+  /* (as specific as the card rules that turn the dark shadows off) */
+  .others .other > .n, .seat .seat-inner > .seat-name, .duel-name, .cmd-cell-name, .first-badge, .rng-who-list button, #game .me .me-name {
+    --name-c: var(--c, #888);
+    --halo: oklch(from var(--name-c) clamp(0, (0.6 - l) * 1000, 1) 0 0 / .75);
+    --halo-far: oklch(from var(--name-c) clamp(0, (0.6 - l) * 1000, 1) 0 0 / .3);
+    text-shadow: 0 0 1.5px var(--halo), 0 0 5px var(--halo-far);
+  }
+  #game .me .me-name { --name-c: var(--me, #888); }
+}

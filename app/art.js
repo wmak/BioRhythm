@@ -1,8 +1,8 @@
 // Colour and commander art: the Look sheet, pictures, and Scryfall search.
 import {$, ART_FULL_PX, ART_THUMB_MAX_CHARS, ART_THUMB_PX, demo, safeArt, store, testroom} from './env.js'
-import {renderLookPreview, renderSwatches} from './lobby.js'
+import {renderLookPreview, renderSwatches, sendName} from './lobby.js'
 import {renderMe} from './player.js'
-import {myArt, myCommanders, setMyArt} from './prefs.js'
+import {myArt, myCommanders, myName, setMyArt} from './prefs.js'
 import {publish} from './sync.js'
 
 // ---------- Look: colour + commander art ----------
@@ -249,6 +249,7 @@ export async function nextPrinting(i, el) {
 }
 
 export function openLook() {
+  $('look-name').value = myName
   renderSwatches()
   renderArtSlots()
   $('look-sheet').showModal()
@@ -256,4 +257,5 @@ export function openLook() {
 $('open-look').onclick = openLook
 $('menu-look').onclick = () => { $('menu-sheet').close(); openLook() }
 $('close-look').onclick = () => $('look-sheet').close()
+$('look-sheet').addEventListener('close', sendName) // (closed while the name was still being typed)
 renderLookPreview()

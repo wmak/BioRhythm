@@ -6,20 +6,38 @@ import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyC
 import {me, publish, redraw, startGame} from './sync.js'
 
 // ---------- Lobby ----------
-$('name').value = myName
-$('name').addEventListener('input', e => {
-  setMyName(cleanText(e.target.value, 16))
+// The name is typed on the home page, or in Colour & art (also during a game): the two boxes stay
+// the same, and in a game the others see it once typing pauses (not a message per letter)
+let nameTimer = null
+export function setName(typed, from) {
+  setMyName(cleanText(typed, 16))
   store.set('biorhythm:name', myName)
-})
+  for (const id of ['name', 'look-name']) if (id !== from) $(id).value = myName
+  if (!me) return
+  clearTimeout(nameTimer)
+  nameTimer = setTimeout(sendName, 600)
+}
+export function sendName() {
+  clearTimeout(nameTimer); nameTimer = null
+  if (!me || !myName || me.name === myName) return // (an empty box keeps the name I had)
+  me.name = myName
+  publish()
+  redraw()
+}
+$('name').value = $('look-name').value = myName
+$('name').addEventListener('input', e => setName(e.target.value, 'name'))
+$('look-name').addEventListener('input', e => setName(e.target.value, 'look-name'))
+$('look-name').addEventListener('change', sendName) // (done typing: Enter, or leaving the box)
+$('look-name').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur() })
 
 // The demo's seat: its name and colour, for this visit only (nothing is saved)
 export const useSeat = seat => { setMyName(seat.name); setMyColor(seat.color) }
 export function setColor(c) {
   setMyColor(c)
-  store.set('biorhythm:color', c)
+  store.set('biorhythm:color', myColor)
   renderSwatches()
   renderLookPreview()
-  if (me) { me.color = c; publish() }
+  if (me) { me.color = myColor; publish() }
 }
 
 // 16 pastels to choose from (the 8 defaults plus 8 more), and "More colours…" for the phone's

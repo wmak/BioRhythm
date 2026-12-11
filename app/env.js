@@ -151,7 +151,7 @@ export function artBg(el, url, own = false) {
 export const cleanText = (s, max = 40) => typeof s === 'string'
   ? s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, max) : ''
 export const listOfIds = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length <= 64).slice(0, 16) : []
-export const cleanColor = c => /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#9a93ad'
+export const cleanColor = c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#9a93ad'
 // Lists other phones publish (their Log, the table's own seats): always a list of objects
 export const listOf = v => Array.isArray(v) ? v.filter(e => e && typeof e === 'object' && !Array.isArray(e)) : []
 // A phone's Log: only entries with a believable time, and only so many per phone, so one phone
