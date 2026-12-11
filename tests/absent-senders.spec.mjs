@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openMenu, openCreate, wait} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openMenu, openCreate, wait, showCmd} from './helpers.mjs'
 
 // A change waits for its sender and its player to be awake at the same time. Phones sleep all the
 // time, so whoever is awake with the player delivers what an absent sender queued: the table if
@@ -70,6 +70,7 @@ test("a table that closes its game no longer shows its seats on the phones", asy
   await expect(t.locator('#table')).toBeVisible()
   await t.locator('#share-sheet .sheet-x').click()
   await join(p, new URL(t.url()).hash.slice(1))
+  await showCmd(p)
   const tiles = p.locator('#me-cmdbox .cmd-chip')
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   await t.locator('#t-exit').click()

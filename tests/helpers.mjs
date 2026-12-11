@@ -103,6 +103,8 @@ export async function hold(page, locator, side, ms = 900) {
   await page.mouse.up()
 }
 
+// The Commander damage card at the top is folded at first: open it on Taken (default) or Dealt
+export async function showCmd(page, view = 'taken') { await page.locator(`#cmd-view-${view}`).click() }
 export async function openMenu(page) { await page.locator('#menu').click() }
 export async function closeSheet(page, id) { await page.locator(`#${id} .sheet-x`).click() }
 

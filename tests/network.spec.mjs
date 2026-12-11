@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, wait, newLogLine, inject} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, wait, newLogLine, inject, showCmd} from './helpers.mjs'
 
 // Network edge cases from the sync review: refreshes, reverts and resets racing each other,
 // phones with wrong clocks, and malformed or hostile messages from other peers.
@@ -78,7 +78,7 @@ test('commander damage sent right after a reset is not lost when the old request
   await join(b, code, {lat: 1200})
   await expect(card(a, 'Ben')).toBeVisible()
   await wait(a, 3000)
-  await a.locator('#dealt-toggle').click()
+  await showCmd(a, 'dealt')
   const chip = a.locator('#dealt-grid .cmd-chip').first()
   await tapHalf(chip, 'right', 1)
   await a.locator('#reset-open').click()

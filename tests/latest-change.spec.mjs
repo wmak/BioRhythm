@@ -1,10 +1,10 @@
 import {test, expect} from '@playwright/test'
 import {phone, host, join, card, tapHalf, openCreate, openMenu, closeSheet, track} from './helpers.mjs'
 
-// The newest Log line under My Commander's Damage (hidden from the Menu), and the table display
+// The newest Log line under the Commander damage card (hidden from the Menu), and the table display
 // on a computer: a full screen button, and every seat facing the same way.
 
-test('the newest Log line shows under My Commander\'s Damage, opens the Log, and the Menu hides it', async ({browser}) => {
+test('the newest Log line shows under the Commander damage card, opens the Log, and the Menu hides it', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Bob')
   const code = await host(a)
   await join(b, code)

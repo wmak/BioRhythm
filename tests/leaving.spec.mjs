@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, card, openMenu, wait} from './helpers.mjs'
+import {phone, host, join, table, card, openMenu, wait, showCmd} from './helpers.mjs'
 
 // A player who leaves says goodbye, but only the phones connected at that moment hear it. Every
 // phone keeps the list of who left and passes it on, so a phone that was asleep (or couldn't
@@ -95,6 +95,7 @@ test('a table that exits with no connection takes its seats out once the network
   const a = await phone(browser, 'Ann'), t = await phone(browser, 'Table', {width: 844, height: 390, init: noNet})
   const code = await host(a)
   await table(t, code)
+  await showCmd(a)
   await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeVisible()
   await setNoNet(t, true)
   await t.evaluate(() => { window.__offline = true })

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait, showCmd} from './helpers.mjs'
 
 // What a phone sends: changes and controls kept on the phone until the server answers, sent
 // again (once) after a lost answer, a dead connection or a refresh, and never lost or doubled.
@@ -260,6 +260,7 @@ test('a table that vanished without Exit can be removed from a phone, seats and 
   const code = await host(a)
   await table(t, code)
   await expect(t.locator('#seats .seat-name', {hasText: 'Seat 1'})).toBeVisible()
+  await showCmd(a)
   await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeVisible()
   await t.context().close()
   await a.locator('#share').click()

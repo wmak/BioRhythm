@@ -848,13 +848,38 @@ body.poison-on .poison-start { display: none; }
 .dealt { margin: 0 8px 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--card-radius, 14px); background: #000; flex: none; }
 .dealt[hidden] { display: none; }
 .dealt .extra-toggle { min-height: 32px; }
-.dealt.collapsed .dealt-grid { display: none !important; }
+/* Header: title (folds the card) then the Taken | Dealt switch (picking one opens it) */
+.cmd-head { display: flex; align-items: center; gap: 8px; }
+.cmd-head .extra-toggle { flex: 1 1 auto; min-width: 0; }
+.dealt.collapsed .extra-summary { color: var(--text); font-size: 15px; font-weight: 700; }
+/* The switch is one track with a highlight that slides to the side picked */
+.cmd-view { flex: none; gap: 0; position: relative; padding: 2px; border: 1px solid var(--line); border-radius: 999px; }
+.cmd-view::before {
+  content: ''; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px);
+  border: 1.5px solid var(--accent); border-radius: 999px; transition: transform .22s ease; pointer-events: none;
+}
+.dealt.view-dealt .cmd-view::before { transform: translateX(100%); }
+.cmd-view button {
+  flex: 1 1 0; min-width: 64px; min-height: 30px; padding: 0 12px; font-size: 14px;
+  border: 0 !important; background: none; border-radius: 999px !important; position: relative; transition: color .22s ease;
+}
+@media (prefers-reduced-motion: reduce) { .cmd-view::before, .cmd-view button { transition: none; } }
+.cmd-hint { margin: 0 6px 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Compact tiles here, so the open card leaves my life its room on a small phone */
+.dealt .cmd-cell { padding: 4px 4px 5px; gap: 3px; }
+.dealt .me-cmdbox .cmd-cell .cmd-chip, .dealt .cmd-chip { min-height: 36px; }
+/* One view at a time; folded, only the header shows */
+.dealt.view-dealt .cmd-taken-slot, .dealt:not(.view-dealt) .dealt-grid { display: none !important; }
+.dealt.collapsed :is(.dealt-grid, .cmd-hint, .cmd-taken-slot) { display: none !important; }
+.dealt .me-cmdbox { width: 100%; margin: 0; padding: 0; border: 0; background: none; }
+.dealt .cmdbox-title { display: none; }
+.dealt.collapsed.danger { border-color: var(--danger); }
+.dealt.collapsed.danger .extra-summary { color: var(--danger); }
 .dealt:not(.collapsed) { padding-bottom: 8px; }
 .dealt.collapsed .chev { transform: rotate(180deg); }
 .dealt .dealt-grid { width: 100%; margin: 0; padding: 0; border: 0; }
 .dealt .cmd-cell.partners { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .dealt .cmd-cell.partners .cmd-cell-name { grid-column: 1 / -1; }
-.dealt .cmd-chip { min-height: 40px; }
 .dealt-n { margin-left: 14px; font-variant-numeric: tabular-nums; }
 /* The newest Log line, under My Commander's Damage: one line, cut short with … */
 .last-log { display: flex; align-items: baseline; gap: 8px; margin: -2px 8px 6px; padding: 6px 10px; min-height: 0; border: 0; border-left: 4px solid var(--c, var(--muted)); border-radius: 8px; background: rgba(255,255,255,.04); color: inherit; font: inherit; text-align: left; flex: none; white-space: nowrap; overflow: hidden; cursor: pointer; }

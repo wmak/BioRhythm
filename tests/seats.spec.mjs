@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, openCreate, join, tapHalf} from './helpers.mjs'
+import {phone, openCreate, join, tapHalf, showCmd} from './helpers.mjs'
 
 // The table's own seats (for players without a phone) and the phones that join
 
@@ -61,6 +61,7 @@ test('table: removing a used seat never makes a stand-in seat appear anywhere', 
   await expect.poll(() => names(t)).toBe('Seat 1,Seat 2,Seat 3,Seat 4')
   for (const n of [1, 2, 3, 4]) await tapHalf(t.locator('#seats .seat', {has: t.locator('.seat-name', {hasText: `Seat ${n}`})}), 'right', 1)
   await join(a, code)
+  await showCmd(a)
   await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 4'})).toBeVisible()
   // Every seat either phone ever hears of
   const watch = page => page.evaluate(async () => {

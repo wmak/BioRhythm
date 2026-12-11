@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, wait, SPEED} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, wait, SPEED, showCmd} from './helpers.mjs'
 
 // Watch a number on screen for a while and return every value it showed. ms is in real-game
 // time, scaled like every other wait (lag is scaled too), but never under 1.5 s: the taps
@@ -61,7 +61,7 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   await join(b, code, {lat: 2000})
   await expect(card(a, 'Ben')).toBeVisible({timeout: 15000})
   await wait(a, 3000)
-  await a.locator('#dealt-toggle').click()
+  await showCmd(a, 'dealt')
   const chip = a.locator('#dealt-grid .cmd-chip').first()
   await tapHalf(chip, 'right', 2)
   // Before Ben's phone has even heard of it: Ann sees the damage and the life it costs

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {card, host, phone, tapHalf, track} from './helpers.mjs'
+import {card, host, phone, tapHalf, track, showCmd} from './helpers.mjs'
 
 // The demo's simulated players use the game's own rules (server/rules.js), so they behave like real phones
 
@@ -10,7 +10,7 @@ async function demo(browser) {
   // A demo game of its own (DMT…), whose simulated players sit still: only our own taps change anything
   await page.goto(`/?demo&humans=1&ns=demotest&room=DMT${room()}`)
   await expect(card(page, 'Mira')).toBeVisible()
-  await page.locator('#dealt-toggle').click()
+  await showCmd(page, 'dealt')
   return page
 }
 const life = async (page, name) => Number(await card(page, name).locator('.l').textContent())
@@ -48,21 +48,55 @@ test('demo: a tap on a simulated player changes their life and shows in the Log 
   await expect(page.locator('#hist-list .hist-row', {hasText: 'Tobias'}).first()).toContainText('You')
 })
 
-// The card under my life (commander damage, poison, tax) fits an ordinary phone without a scroll
-// bar: with one commander, poison and tax share a row. (The demo has art on every commander
-// tile and a partner pair, the tallest the card gets with three opponents.)
+// An ordinary phone fits everything without a scroll bar, with the Commander damage card open on
+// Taken and poison in play: the poison and tax card under my life doesn't scroll, nor does the
+// screen (the newest Log line steps aside if it must). (The demo has art on every commander tile
+// and a partner pair, the tallest the card gets with three opponents.)
 for (const [w, h] of [[390, 660], [360, 640]]) {
-  test(`demo at ${w}x${h}: the commander damage, poison and tax card doesn't scroll`, async ({browser}) => {
+  test(`demo at ${w}x${h}: the Commander damage card open and the poison and tax card don't scroll`, async ({browser}) => {
     const context = await track(await browser.newContext({viewport: {width: w, height: h}, reducedMotion: 'reduce'}))
     const page = await context.newPage()
     page.on('pageerror', err => { throw err })
     await page.goto(`/?demo&seat=1&ns=fit${w}&room=DMT${room()}`)
-    await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
     await page.evaluate(() => document.body.classList.add('poison-on')) // poison in play: its full tile
-    const box = await page.locator('#me-extra').evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
-    expect(box.scroll).toBeLessThanOrEqual(box.client)
+    await showCmd(page)
+    await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
+    await expect(page.locator('#me-cmdbox')).toBeVisible()
+    for (const sel of ['#me-extra', '#game']) {
+      const box = await page.locator(sel).evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
+      expect(box.scroll, sel).toBeLessThanOrEqual(box.client)
+    }
   })
 }
+
+test('demo: the Commander damage card is folded at first on Taken, and shows one way at a time', async ({browser}) => {
+  const context = await track(await browser.newContext({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'}))
+  const page = await context.newPage()
+  page.on('pageerror', err => { throw err })
+  await page.goto(`/?demo&humans=1&ns=cmdcard&room=DMT${room()}`)
+  await expect(card(page, 'Mira')).toBeVisible()
+  await expect(page.locator('#dealt')).toHaveClass(/collapsed/)
+  await expect(page.locator('#cmd-view-taken')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('#me-cmdbox')).toBeHidden()
+  await expect(page.locator('#dealt-grid')).toBeHidden()
+  // Picking a side opens the card on it
+  await showCmd(page, 'dealt')
+  await expect(page.locator('#dealt-grid .cmd-cell')).toHaveCount(3)
+  await expect(page.locator('#dealt-grid')).toBeVisible()
+  await expect(page.locator('#me-cmdbox')).toBeHidden()
+  await expect(page.locator('#cmd-hint')).toContainText('to them')
+  await showCmd(page, 'taken')
+  await expect(page.locator('#me-cmdbox')).toBeVisible()
+  await expect(page.locator('#dealt-grid')).toBeHidden()
+  await expect(page.locator('#cmd-hint')).toContainText('to you')
+  // The title folds it again, and the phone remembers the side and the fold
+  await page.locator('#cmd-toggle').click()
+  await expect(page.locator('#me-cmdbox')).toBeHidden()
+  await page.reload()
+  await expect(card(page, 'Mira')).toBeVisible()
+  await expect(page.locator('#dealt')).toHaveClass(/collapsed/)
+  await expect(page.locator('#cmd-view-taken')).toHaveAttribute('aria-pressed', 'true')
+})
 
 // On a short screen (a phone turned sideways) the open counters card scrolls, but never shrinks
 // to just its header: one full row of counters always shows above the header (the page scrolls)
@@ -72,7 +106,7 @@ for (const [w, h] of [[720, 360], [915, 412]]) {
     const page = await context.newPage()
     page.on('pageerror', err => { throw err })
     await page.goto(`/?demo&seat=1&ns=short${w}&room=DMT${room()}`)
-    await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
+    await expect(card(page, 'Mira')).toBeVisible()
     await expect(page.locator('#me-extra')).not.toHaveClass(/collapsed/)
     const box = await page.locator('#me-extra').evaluate(e => {
       const cs = getComputedStyle(e)

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown, showCmd} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's connection page.
@@ -143,6 +143,7 @@ test("a phone next to a table sees its seats: status, message and commander dama
   await expect(p.locator('#game .bar')).not.toContainText(/waiting|connection/i)
   await expect(p.locator('#others .empty')).toHaveText(/table display \(Seat/)
   // Pat can record damage from a seat without a phone on his own phone
+  await showCmd(p)
   const tiles = p.locator('#me-cmdbox .cmd-chip')
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   await tapHalf(tiles.first(), 'right', 2)
@@ -168,6 +169,7 @@ test("a table that opens another game's link keeps its seats in the first game",
   const t = await phone(browser, 'Table', {width: 844, height: 390}), p = await phone(browser, 'Pat'), q = await phone(browser, 'Quin')
   const codeA = await newTable(t)
   await join(p, codeA)
+  await showCmd(p)
   const tiles = p.locator('#me-cmdbox .cmd-chip')
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   const seatsA = await t.locator('#seats .seat').count()

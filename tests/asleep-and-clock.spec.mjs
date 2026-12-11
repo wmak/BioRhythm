@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, openCreate, wait} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, openCreate, wait, showCmd} from './helpers.mjs'
 
 // The room forgets a phone's published state when it drops off, so
 // the app keeps the last values it saw. And a phone whose clock is far off is told so.
@@ -49,6 +49,7 @@ test("a sleeping table's seats stay on a phone", async ({browser}) => {
   await expect(t.locator('#table')).toBeVisible()
   await t.locator('#share-sheet .sheet-x').click()
   await join(p, new URL(t.url()).hash.slice(1))
+  await showCmd(p)
   const tiles = p.locator('#me-cmdbox .cmd-chip')
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   await t.evaluate(() => { window.__offline = true })

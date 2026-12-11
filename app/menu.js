@@ -163,7 +163,7 @@ $('menu').onclick = () => {
   paintLastLog()
   $('menu-sheet').showModal()
 }
-// Switches: the newest Log line under My Commander's Damage (not in 1v1, which has no such card),
+// Switches: the newest Log line under the Commander damage card (not in 1v1, which has no such card),
 // and a sound when someone else changes my life, commander damage or poison (off at first)
 const paintToggle = (id, on) => {
   $(id).classList.toggle('on', on)

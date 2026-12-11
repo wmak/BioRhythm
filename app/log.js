@@ -82,7 +82,7 @@ export function renderHistory() {
   }))
 }
 
-// ---------- The newest Log line, under My Commander's Damage ----------
+// ---------- The newest Log line, under the Commander damage card ----------
 // One line, cut short with … if it doesn't fit; tap it to open the Log. Hidden from the Menu, and
 // left out on screens too short for it.
 export let lastLogOn = store.get('biorhythm:lastLog', true)
@@ -98,10 +98,11 @@ export function renderLastLog() {
   box.classList.toggle('undone', !!e.x)
   box.style.setProperty('--c', ['l', 'c'].includes(e.k) ? colorOf(e.who) || 'var(--muted)' : 'var(--muted)')
   box.replaceChildren(main, sub)
-  // On a short screen it would push the counters card under my life into a scroll bar: leave it
-  // out there (a card that scrolls anyway, as on a phone held sideways, isn't made worse by it)
-  const extra = $('me-extra')
-  const over = () => extra.scrollHeight - extra.clientHeight
+  // On a short screen it would push the counters card under my life, or the whole screen (with
+  // the Commander damage card open), into a scroll bar: leave it out there (a screen that scrolls
+  // anyway, as on a phone held sideways, isn't made worse by it)
+  const extra = $('me-extra'), game = $('game')
+  const over = () => Math.max(extra.scrollHeight - extra.clientHeight, game.scrollHeight - game.clientHeight)
   const withLine = over()
   if (withLine > 0) { box.hidden = true; if (over() > 0) box.hidden = false }
 }

@@ -24,8 +24,7 @@ export function renderMe() {
   renderCmdBox()
   // 1v1 isn't a commander game: no commander damage there
   $('game').classList.toggle('mode-1v1', !!me.ledger)
-  const worst = me.ledger ? 0 : Math.max(0, ...Object.entries(me.cmd).flatMap(([id, arr]) =>
-    playerRec(id)?.commanders === 2 ? arr : arr.slice(0, 1)))
+  const worst = worstCmd()
   $('me').classList.toggle('dead', me.life <= 0 || worst >= CMD_LETHAL || me.poison >= POISON_LETHAL)
   renderCounters()
   $('me-cmd').textContent = worst >= CMD_LETHAL ? `${worst} commander damage` : ''
@@ -50,9 +49,11 @@ export function renderDuel() {
   const was = $('game').classList.contains('duel-on')
   $('game').classList.toggle('duel-on', on)
   $('duel').hidden = !on
-  // Commander damage box and the break screen live in whichever panel is showing
+  // Commander damage taken, my counters and the break screen live in whichever panel is showing
+  // (outside 1v1, damage taken sits in the Commander damage card at the top)
+  const cmdHome = on ? $('duel-slot') : $('cmd-taken-slot')
+  if ($('me-cmdbox').parentElement !== cmdHome) cmdHome.append($('me-cmdbox'))
   const home = on ? $('duel-slot') : $('me-extra')
-  if ($('me-cmdbox').parentElement !== home) home.append($('me-cmdbox'))
   if ($('me-counters').parentElement !== home) home.append($('me-counters'))
   const breakHome = on ? $('duel') : $('me')
   if ($('me-break').parentElement !== breakHome) breakHome.append($('me-break'))
@@ -146,11 +147,10 @@ export function paintExtra() {
   $('me-extra').classList.toggle('collapsed', extraCollapsed)
   $('extra-toggle').setAttribute('aria-expanded', String(!extraCollapsed))
   if (!me) return
-  const worst = me.ledger ? 0 : Math.max(0, ...Object.values(me.cmd).flat())
   updatePoisonFlag()
-  $('extra-summary').textContent = me.ledger ? 'Poison' : 'Commander damage, poison & tax' // the same title open or folded
+  $('extra-summary').textContent = me.ledger ? 'Poison' : 'Poison & tax' // the same title open or folded
   // Close to lethal while folded away: make the summary stand out
-  $('me-extra').classList.toggle('danger', worst >= CMD_LETHAL - 6 || me.poison >= POISON_LETHAL - 3)
+  $('me-extra').classList.toggle('danger', me.poison >= POISON_LETHAL - 3)
 }
 $('extra-toggle').onclick = () => {
   extraCollapsed = !extraCollapsed
@@ -398,28 +398,44 @@ export function renderOthers() {
   renderLastLog()
 }
 
-// ---------- My commander damage, dealt to others ----------
-// A card above the opponents, folded by default: tap an opponent's tile to record damage my
-// commander did to them, like any change to another player. Values include my changes still on
-// their way.
+// ---------- Commander damage card: taken or dealt ----------
+// One card above the opponents, folded by default, with a Taken | Dealt switch (Taken first).
+// Taken: damage their commanders dealt me (the #me-cmdbox tiles, see renderCmdBox). Dealt:
+// damage my commander did to them, sent like any change to another player; values include my
+// changes still on their way.
 export let dealtOpen = store.get('biorhythm:dealtOpen', false)
+export let cmdView = store.get('biorhythm:cmdView', 'taken') === 'dealt' ? 'dealt' : 'taken'
+// The most commander damage any one commander has dealt me (only Partner B while they have partners)
+export const worstCmd = () => me?.ledger ? 0 : Math.max(0, ...Object.entries(me?.cmd ?? {}).flatMap(([id, arr]) =>
+  playerRec(id)?.commanders === 2 ? arr : arr.slice(0, 1)))
+const CMD_HINT = {
+  taken: 'From their commanders to you (also off your life)',
+  dealt: 'From your commander to them (also off their life)',
+}
 export function renderDealt() {
   const box = $('dealt')
   if (!me) { box.hidden = true; return }
   const all = allPlayers()
   const ids = Object.keys(all)
-  box.hidden = !!me.ledger || !ids.length || $('game').classList.contains('duel-on')
+  box.hidden = !!me.ledger || (!ids.length && $('me-cmdbox').hidden) || $('game').classList.contains('duel-on')
   if (box.hidden) return
   box.classList.toggle('collapsed', !dealtOpen)
-  $('dealt-toggle').setAttribute('aria-expanded', String(dealtOpen))
+  box.classList.toggle('view-dealt', cmdView === 'dealt')
+  $('cmd-toggle').setAttribute('aria-expanded', String(dealtOpen))
+  for (const v of ['taken', 'dealt']) {
+    $(`cmd-view-${v}`).classList.toggle('on', cmdView === v)
+    $(`cmd-view-${v}`).setAttribute('aria-pressed', String(cmdView === v))
+  }
+  // Close to lethal while folded away: the card's title stands out
+  box.classList.toggle('danger', worstCmd() >= CMD_LETHAL - 6)
+  $('cmd-hint').textContent = !ids.length && cmdView === 'dealt' ? 'Nobody else is in the game yet.' : CMD_HINT[cmdView]
+  if (!dealtOpen || cmdView !== 'dealt') return
   const mine = me.commanders === 2 ? 2 : 1
   const dealt = id => {
     const vals = (all[id].cmd?.[selfUserId] || []).slice(0, mine)
     while (vals.length < mine) vals.push(0)
     return vals
   }
-  $('dealt-summary').textContent = "⚔ My Commander's Damage" // the same title open or folded
-  if (!dealtOpen) return
   const grid = $('dealt-grid')
   grid.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
   grid.replaceChildren(...ids.map(id => {
@@ -435,6 +451,8 @@ export function renderDealt() {
       chip.className = 'cmd-chip' + (v >= CMD_LETHAL ? ' lethal' : '')
       chip.dataset.id = id
       chip.dataset.i = i
+      chip.setAttribute('role', 'group')
+      chip.setAttribute('aria-label', `Commander damage to ${p.name}${mine === 2 ? (i ? ' from partner B' : ' from partner A') : ''}: ${v}`)
       const lo = document.createElement('span'); lo.className = 'cmd-chip-h minus'; lo.textContent = '−'
       const val = document.createElement('span'); val.className = 'cmd-chip-val'; val.textContent = v
       const lbl = mine === 2 ? cmdLabel(me.cmdNames, i, mine) : ''
@@ -447,7 +465,13 @@ export function renderDealt() {
     return cell
   }))
 }
-$('dealt-toggle').onclick = () => { dealtOpen = !dealtOpen; store.set('biorhythm:dealtOpen', dealtOpen); renderDealt() }
+$('cmd-toggle').onclick = () => { dealtOpen = !dealtOpen; store.set('biorhythm:dealtOpen', dealtOpen); renderDealt(); renderLastLog() }
+// Picking Taken or Dealt also opens the card (the switch's highlight slides across, in style.css)
+for (const v of ['taken', 'dealt']) $(`cmd-view-${v}`).onclick = () => {
+  cmdView = v; dealtOpen = true
+  store.set('biorhythm:cmdView', v); store.set('biorhythm:dealtOpen', true)
+  renderDealt(); renderLastLog() // the card's height changed: the Log line may (no longer) fit
+}
 bindHold($('dealt-grid'), e => {
   const chip = e.target.closest('.cmd-chip[data-id]')
   if (!chip || !me) return null
@@ -510,8 +534,9 @@ export function renderCmdBox() {
   // The table's own seats (players without a phone) can deal commander damage too
   for (const t of allTableSeats()) if (!all[t.id]) all[t.id] = {name: t.name, color: t.color, commanders: 1, cmdNames: []}
   const ids = Object.keys(all).filter(id => id !== selfUserId && all[id])
-  if (!ids.length) { box.hidden = true; return }
-  box.hidden = false
+  box.hidden = !ids.length
+  renderDealt() // the card it sits in shows when there's anyone to take damage from, and warns near lethal
+  if (!ids.length) return
   const title = document.createElement('div')
   title.className = 'cmdbox-title'
   title.textContent = 'Commander damage'

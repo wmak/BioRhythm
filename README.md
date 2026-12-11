@@ -43,12 +43,13 @@ often can't connect to each other directly.
 
 ### Commander
 
-- **Commander damage taken**: the card under your life has a tile for each
-  opponent, and for each partner separately. Tap the halves for ±1, hold for
-  ±5. Damage also comes off your life, and 21 from one commander is lethal.
-- **Commander damage dealt**: "⚔ My Commander's Damage" above the opponents
-  records damage your commander deals. It's sent to their phone like any other
-  change.
+- **Commander damage**: one card above the opponents, folded until you open
+  it, with a **Taken | Dealt** switch (Taken first; picking either opens the
+  card). Taken has a tile for each opponent, and for each partner separately:
+  damage their commander dealt you, which also comes off your life. Dealt
+  records damage your commander deals them, sent to their phone like any other
+  change. Tap the halves for ±1, hold for ±5; 21 from one commander is lethal.
+  Folded, the title turns red when you're within 6 of that.
 - **Poison**: tap ☠ to start counting. Once anyone has had poison this game, the
   counter stays visible. 10 is lethal.
 - **Commander tax**: +2 for each cast, tracked per partner.

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet, wait, newLogLine} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet, wait, newLogLine, showCmd} from './helpers.mjs'
 
 test('host start life reaches the players who join', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
@@ -104,13 +104,15 @@ test('commander damage taken and dealt, partners, lethal at 21', async ({browser
   await b.locator('#partners-menu [data-n="2"]').click()
   await closeSheet(b, 'menu-sheet')
   // Taken: Ann records 3 from Ben's partner A, which also comes off her life
+  await showCmd(a)
   const benCell = a.locator('#me-cmdbox .cmd-cell', {hasText: 'Ben'})
   await expect(benCell.locator('.cmd-chip')).toHaveCount(2)
   await expect(benCell.locator('.cmd-chip-lbl').first()).toHaveText('A')
   await tapHalf(benCell.locator('.cmd-chip').first(), 'right', 3)
   await expect(myLife(a)).toHaveText('37')
-  // Dealt: Ann's commander hits Ben for 21 through her "My Commander's Damage" card
-  await a.locator('#dealt-toggle').click()
+  // Dealt: Ann's commander hits Ben for 21, from the same card switched to Dealt
+  await showCmd(a, 'dealt')
+  await expect(a.locator('#me-cmdbox')).toBeHidden() // one view at a time
   const dealt = a.locator('#dealt-grid .cmd-cell', {hasText: 'Ben'}).locator('.cmd-chip').first()
   await hold(a, dealt, 'right', 400 + 350 * 4 - 100) // 5 + 5 + 5 + 5 by holding
   await tapHalf(dealt, 'right', 1)
@@ -140,12 +142,14 @@ test('switching to 1v1 mid-game changes everyone and hides commander damage and 
   const code = await host(a)
   await join(b, code)
   await expect(card(a, 'Ben')).toBeVisible()
+  for (const p of [a, b]) { await showCmd(p); await expect(p.locator('#me-cmdbox')).toBeVisible() }
   await openMenu(a)
   await a.locator('#mode-menu [data-mode="1"]').click()
   await closeSheet(a, 'menu-sheet')
   for (const p of [a, b]) {
     await expect(p.locator('#duel')).toBeVisible()
     await expect(p.locator('#me-cmdbox')).toBeHidden()
+    await expect(p.locator('#dealt')).toBeHidden()
     await expect(p.locator('#ctr-tax0')).toBeHidden()
   }
   await b.locator('#duel-opp-minus').click()

@@ -99,9 +99,18 @@
       <button id="menu" class="icon-btn text-btn">Menu</button>
     </header>
 
-    <!-- Commander damage I deal to others (folded by default) -->
+    <!-- Commander damage, both ways in one card (folded by default): Taken (damage their
+         commanders dealt me, shown first) or Dealt (damage my commander dealt them) -->
     <section id="dealt" class="dealt collapsed" hidden>
-      <button id="dealt-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">⚔ My Commander's Damage</span><span class="chev" aria-hidden="true">▾</span></button>
+      <div class="cmd-head">
+        <button id="cmd-toggle" class="extra-toggle" aria-expanded="false"><span id="dealt-summary" class="extra-summary">Commander damage</span><span class="chev" aria-hidden="true">▾</span></button>
+        <div class="seg cmd-view" role="group" aria-label="Show commander damage taken or dealt">
+          <button id="cmd-view-taken" class="on" aria-pressed="true">Taken</button>
+          <button id="cmd-view-dealt" aria-pressed="false">Dealt</button>
+        </div>
+      </div>
+      <p id="cmd-hint" class="cmd-hint"></p>
+      <div id="cmd-taken-slot" class="cmd-taken-slot"><div class="me-cmdbox" id="me-cmdbox" hidden></div></div>
       <div id="dealt-grid" class="me-cmdbox dealt-grid"></div>
     </section>
     <!-- The newest Log line (tap for the whole Log); hidden from the Menu -->
@@ -135,7 +144,6 @@
         </button>
         <button id="mana-open" class="mana-open">Mana &amp; storm</button>
       </div>
-        <div class="me-cmdbox" id="me-cmdbox" hidden></div>
         <!-- Poison and commander tax: my own counters -->
         <div class="me-counters" id="me-counters">
           <button id="poison-start" class="poison-start" aria-label="Add poison">☠</button>
@@ -368,7 +376,7 @@
     <button id="menu-reset" class="big danger">Reset game<small>Everyone back to the starting life</small></button>
     <!-- Two switches on one row (the menu must fit a small phone without scrolling) -->
     <div class="seg toggles">
-      <button id="menu-last-log" aria-pressed="true" aria-label="Show the newest Log line under My Commander's Damage">Log line: <span id="menu-last-log-label">On</span></button>
+      <button id="menu-last-log" aria-pressed="true" aria-label="Show the newest Log line under Commander damage">Log line: <span id="menu-last-log-label">On</span></button>
       <button id="menu-sound" aria-pressed="false" aria-label="Play a sound when someone else changes your life, commander damage or poison">Sound: <span id="menu-sound-label">Off</span></button>
     </div>
     <button id="close-menu" class="primary">Close</button>
