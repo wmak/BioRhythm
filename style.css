@@ -849,8 +849,13 @@ body.poison-on .poison-start { display: none; }
 .dealt[hidden] { display: none; }
 .dealt .extra-toggle { min-height: 32px; }
 /* Header: title (folds the card) then the Taken | Dealt switch (picking one opens it) */
-.cmd-head { display: flex; align-items: center; gap: 8px; }
-.cmd-head .extra-toggle { flex: 1 1 auto; min-width: 0; }
+/* Chevrons sit at the right edge of a card's header: the title button spans the whole header
+   (chevron at its right end) and the switch sits over it, just left of the chevron (as the
+   Poison & tax card does with Mana & storm) */
+.cmd-head { position: relative; }
+.cmd-head .extra-toggle { width: 100%; }
+.cmd-head .extra-summary { max-width: calc(100% - 158px); margin-right: auto; } /* the switch (about 122px) and the chevron */
+.cmd-head .cmd-view { position: absolute; top: 50%; right: 34px; transform: translateY(-50%); z-index: 4; background: #000; }
 .dealt.collapsed .extra-summary { color: var(--text); font-size: 15px; font-weight: 700; }
 /* The switch is one track with a highlight that slides to the side picked */
 .cmd-view { flex: none; gap: 0; position: relative; padding: 2px; border: 1px solid var(--line); border-radius: 999px; }
@@ -860,7 +865,7 @@ body.poison-on .poison-start { display: none; }
 }
 .dealt.view-dealt .cmd-view::before { transform: translateX(100%); }
 .cmd-view button {
-  flex: 1 1 0; min-width: 64px; min-height: 30px; padding: 0 12px; font-size: 14px;
+  flex: 1 1 0; min-width: 58px; min-height: 30px; padding: 0 10px; font-size: 13px;
   border: 0 !important; background: none; border-radius: 999px !important; position: relative; transition: color .22s ease;
 }
 @media (prefers-reduced-motion: reduce) { .cmd-view::before, .cmd-view button { transition: none; } }
