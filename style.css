@@ -632,7 +632,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .me-extra.collapsed .extra-summary { color: var(--text); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .extra-toggle .chev { font-size: 16px; transition: transform .15s; }
 .me-extra.collapsed .chev { transform: rotate(180deg); }
-.me-extra.collapsed > :not(.extra-toggle) { display: none !important; }
+.me-extra.collapsed > :not(.extra-toggle, .extra-head) { display: none !important; }
 .me-extra.collapsed { padding: 4px 8px; }
 .me-extra .cmdbox-title { display: none; }
 .me-extra.collapsed.danger { border-color: var(--danger); }
@@ -976,7 +976,12 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 }
 #game .bar .chip { flex: 0 0 auto; }
 /* The counters card opens upward, so its header stays at the bottom, under the finger that tapped it */
-.me-extra .extra-toggle { order: 1; position: sticky; bottom: 0; background: #000; z-index: 1; }
+.me-extra .extra-head { order: 1; position: sticky; bottom: 0; background: #000; z-index: 1; }
+/* The fold keeps the whole row (its chevron stays at the right edge, where it always was); the
+   Mana & storm button sits on top of it, just left of the chevron, and the title stops short of it */
+.me-extra .extra-head .extra-toggle { width: 100%; }
+.me-extra .extra-head .extra-summary { max-width: calc(100% - var(--mana-w, 116px) - 40px); margin-right: auto; }
+.me-extra .extra-head .mana-open { position: absolute; top: 50%; right: 34px; transform: translateY(-50%); z-index: 4; } /* (above the fold, z-index 3) */
 .me-extra.collapsed { padding-bottom: 8px; } /* same as open, so the header does not shift */
 /* The counters card's title looks the same folded as open (it turns red when folded near lethal) */
 .me-extra.collapsed .extra-summary { color: inherit; font-size: inherit; font-weight: inherit; }
@@ -1098,7 +1103,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
    relative colours keep the dark shadows above.) */
 @supports (color: oklch(from red l c h)) {
   /* (as specific as the card rules that turn the dark shadows off) */
-  .others .other > .n, .seat .seat-inner > .seat-name, .duel-name, .cmd-cell-name, .first-badge, .rng-who-list button, #game .me .me-name {
+  .others .other > .n, .seat .seat-inner > .seat-name, .duel-name, .cmd-cell-name, .first-badge, .rng-who-list button, #game .me .me-name, .mana-me {
     --name-c: var(--c, #888);
     --halo: oklch(from var(--name-c) clamp(0, (0.6 - l) * 1000, 1) 0 0 / .75);
     --halo-far: oklch(from var(--name-c) clamp(0, (0.6 - l) * 1000, 1) 0 0 / .3);
@@ -1106,3 +1111,33 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   }
   #game .me .me-name { --name-c: var(--me, #888); }
 }
+
+/* ---------- Mana and storm (a full-screen sheet of my own) ---------- */
+.mana-open { flex: none; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: #000; border: 1px solid var(--line); color: var(--text); white-space: nowrap; }
+.mana-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mana-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-height: 96px; padding: 8px 26px; border-radius: var(--btn-radius, 14px); background: #000;
+  border: 1.5px solid color-mix(in srgb, var(--m) 60%, #000); cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.mana-tile:active { background: rgba(255,255,255,.05); }
+.mana-tile::before, .mana-tile::after { position: absolute; top: 50%; transform: translateY(-50%); font-size: 20px; color: rgba(255,255,255,.3); pointer-events: none; }
+.mana-tile::before { content: "−"; left: 10px; }
+.mana-tile::after { content: "+"; right: 10px; }
+.mana-sym { display: block; width: 30px; height: 30px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
+.mana-tile b { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+.mana-tile.storm { min-height: 120px; flex-direction: row; gap: 16px; }
+.storm-sym { color: var(--accent); font-size: 28px; }
+.mana-tile.storm b { font-size: 56px; color: var(--accent); }
+#mana-sheet .sheet-label b { color: var(--text); font-variant-numeric: tabular-nums; }
+/* Storm at the top, the mana pool pushed to the bottom of the screen (under the thumb) */
+#mana-sheet .mana-label { margin-top: 0; }
+/* My life fills the middle */
+.mana-life-box { flex: 1 1 0; min-height: 0; container-type: size; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+.mana-me { font-size: 18px; font-weight: 700; color: var(--c); }
+.mana-life { font-size: max(24px, min(160px, calc((100cqh - 28px) * .9))); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+.mana-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Wizards' Fan Content Policy notice, small at the foot of the home page */
+.fan-notice { margin: 8px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); opacity: .7; text-align: center; }
+.fan-notice a { color: inherit; }

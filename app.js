@@ -13,6 +13,7 @@ import './app/player.js'
 import './app/dice.js'
 import './app/log.js'
 import './app/menu.js'
+import './app/mana.js'
 import {sendGoodbyes} from './app/goodbyes.js'
 
 // ---------- Deep link: #CODE joins directly ----------

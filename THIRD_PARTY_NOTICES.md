@@ -35,3 +35,7 @@ The heart and pulse line in `icon.svg` is "Heart beats" by Delapouite (https://d
 ## Card art
 
 Card names and art crops shown in the demo are linked from Scryfall (https://scryfall.com); card art is copyright its artists and Wizards of the Coast. BioRhythm is unofficial Fan Content, not approved or endorsed by Wizards.
+
+## Mana symbols (vendor/mana/)
+
+The mana symbols in `vendor/mana/` are copied from Scryfall's symbol images (https://svgs.scryfall.io/card-symbols/). The symbols are property of Wizards of the Coast. BioRhythm is unofficial Fan Content permitted under the Fan Content Policy, not approved or endorsed by Wizards.

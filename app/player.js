@@ -14,6 +14,10 @@ export function renderMe() {
   if (!me) return
   $('me-life').textContent = me.life
   $('me-name').textContent = me.name
+  // (also shown in the middle of the mana and storm sheet)
+  $('mana-life').textContent = me.life
+  $('mana-me').textContent = me.name
+  $('mana-sheet').style.setProperty('--c', me.color)
   $('me').style.setProperty('--me', me.color)
   renderArtStrip($('me-art'), myArt.slice(0, me.commanders === 2 ? 2 : 1).map(a => a?.full), true)
   // Only count Partner B damage while that opponent still has partners

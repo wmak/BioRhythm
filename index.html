@@ -82,6 +82,8 @@
 
     <!-- Shown only when an ad blocker stops Sentry (see sentry.js) -->
     <p id="obs-note" class="hint obs-note" hidden>Crash reports are blocked, probably by an ad blocker. The app works fine without them; allowing them helps fix bugs. They never include names or game codes.</p>
+    <!-- Wizards' Fan Content Policy notice: covers the commander art and the mana symbols -->
+    <p class="fan-notice">BioRhythm is unofficial Fan Content permitted under the <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener">Fan Content Policy</a>. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.</p>
   </main>
 
   <!-- Game -->
@@ -127,9 +129,12 @@
 
     <!-- Everything that isn't my life total: its own card under my life -->
     <section id="me-extra" class="me-extra">
-      <button id="extra-toggle" class="extra-toggle" aria-expanded="true">
-        <span id="extra-summary" class="extra-summary"></span><span class="chev" aria-hidden="true">▾</span>
-      </button>
+      <div class="extra-head">
+        <button id="extra-toggle" class="extra-toggle" aria-expanded="true">
+          <span id="extra-summary" class="extra-summary"></span><span class="chev" aria-hidden="true">▾</span>
+        </button>
+        <button id="mana-open" class="mana-open">Mana &amp; storm</button>
+      </div>
         <div class="me-cmdbox" id="me-cmdbox" hidden></div>
         <!-- Poison and commander tax: my own counters -->
         <div class="me-counters" id="me-counters">
@@ -256,6 +261,28 @@
     </div>
     <p class="hint">Saved on this phone for next time. Card data and art from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.</p>
     <button id="close-look" class="primary">Done</button>
+  </dialog>
+
+  <!-- Mana and storm: my own, on this phone only -->
+  <dialog id="mana-sheet" class="sheet">
+    <h2>Mana &amp; storm</h2>
+    <div class="sheet-label">Storm count · spells cast this turn</div>
+    <div class="mana-tile storm" id="mana-storm" data-m="storm" style="--m: var(--accent)" role="group" aria-label="Storm count"><span class="storm-sym" aria-hidden="true">⚡</span><b>0</b></div>
+    <!-- My life, in the space between (it changes as others hit me) -->
+    <div class="mana-life-box" aria-live="polite"><div id="mana-me" class="mana-me"></div><div id="mana-life" class="mana-life"></div></div>
+    <div class="sheet-label mana-label">Mana pool · <b id="mana-total">0</b></div>
+    <div id="mana-grid" class="mana-grid">
+      <div class="mana-tile" id="mana-W" data-m="W" style="--m: #f8f2c8" role="group" aria-label="White mana"><img class="mana-sym" src="vendor/mana/W.svg" alt="" width="30" height="30"><b>0</b></div>
+      <div class="mana-tile" id="mana-U" data-m="U" style="--m: #8cc4ec" role="group" aria-label="Blue mana"><img class="mana-sym" src="vendor/mana/U.svg" alt="" width="30" height="30"><b>0</b></div>
+      <div class="mana-tile" id="mana-B" data-m="B" style="--m: #b9aec8" role="group" aria-label="Black mana"><img class="mana-sym" src="vendor/mana/B.svg" alt="" width="30" height="30"><b>0</b></div>
+      <div class="mana-tile" id="mana-R" data-m="R" style="--m: #f0937a" role="group" aria-label="Red mana"><img class="mana-sym" src="vendor/mana/R.svg" alt="" width="30" height="30"><b>0</b></div>
+      <div class="mana-tile" id="mana-G" data-m="G" style="--m: #8fd19a" role="group" aria-label="Green mana"><img class="mana-sym" src="vendor/mana/G.svg" alt="" width="30" height="30"><b>0</b></div>
+      <div class="mana-tile" id="mana-C" data-m="C" style="--m: #cfc8c4" role="group" aria-label="Colourless mana"><img class="mana-sym" src="vendor/mana/C.svg" alt="" width="30" height="30"><b>0</b></div>
+    </div>
+    <div class="mana-actions">
+      <button id="mana-empty">Empty pool</button>
+      <button id="mana-turn" class="primary">New turn</button>
+    </div>
   </dialog>
 
   <!-- History -->
