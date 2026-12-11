@@ -6,7 +6,7 @@ import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyC
 import {me, publish, redraw, startGame} from './sync.js'
 
 // ---------- Lobby ----------
-// The name is typed on the home page, or in Colour & art (also during a game): the two boxes stay
+// The name is typed on the home page, or in Name, colour & art (also during a game): the two boxes stay
 // the same, and in a game the others see it once typing pauses (not a message per letter)
 let nameTimer = null
 export function setName(typed, from) {

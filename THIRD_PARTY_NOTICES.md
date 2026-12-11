@@ -39,3 +39,8 @@ Card names and art crops shown in the demo are linked from Scryfall (https://scr
 ## Mana symbols (vendor/mana/)
 
 The mana symbols in `vendor/mana/` are copied from Scryfall's symbol images (https://svgs.scryfall.io/card-symbols/). The symbols are property of Wizards of the Coast. BioRhythm is unofficial Fan Content permitted under the Fan Content Policy, not approved or endorsed by Wizards.
+
+## Dice and coin icons (in index.html)
+
+The icons on the Roll or pick sheet are from game-icons.net (https://game-icons.net), licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/):
+"Two coins", "Dice six faces five", "Dice eight faces eight" and "Dice twenty faces twenty" by Delapouite (https://delapouite.com); "D4", "D10" and "D12" by Skoll. Changes: background removed, and they take the app's text colour.

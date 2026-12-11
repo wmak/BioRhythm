@@ -1,6 +1,7 @@
 // BioRhythm. This file starts the app: it loads each part (app/*.js) and opens the game named
 // in the address, if any. Start reading at app/sync.js for how a game works.
 import {$, DEMO, demo, store} from './app/env.js'
+import './app/insets.js'
 import {cleanCode, lobbyByLink, useSeat} from './app/lobby.js'
 import {myName} from './app/prefs.js'
 import {room, roomCode, startGame, switchGame} from './app/sync.js'

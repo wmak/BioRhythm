@@ -9,7 +9,10 @@
   --me: #f5b942;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
+  /* Room for the phone's bottom bar; app/insets.js drops it where the page already stops above the bar */
+  --sab: env(safe-area-inset-bottom, 0px);
 }
+html.no-sab { --sab: 0px; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -42,7 +45,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 #lobby {
   max-width: 440px;
   margin: 0 auto;
-  padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + var(--sab));
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -104,7 +107,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  padding: env(safe-area-inset-top) 0 var(--sab);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -344,7 +347,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 
 
 /* ---------- Table display ---------- */
-#table { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); user-select: none; -webkit-user-select: none; }
+#table { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 var(--sab); user-select: none; -webkit-user-select: none; }
 #table .bar .chip { flex: none; }
 .arrange-hint { margin: 0 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .seats {
@@ -407,7 +410,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 .sheet {
   width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; inset: 0;
   border: 0; border-radius: 0; background: #000;
-  padding: calc(18px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));
+  padding: calc(18px + env(safe-area-inset-top)) 20px calc(20px + var(--sab));
   overflow-y: auto; overscroll-behavior: contain;
 }
 .sheet[open] { display: flex; flex-direction: column; gap: 12px; animation: sheet-in .18s ease-out; }
@@ -421,7 +424,9 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
   border: 1px solid #333; background: #000; font-size: 18px; z-index: 2;
 }
 /* The ✕ replaces these */
-#close-menu, #close-cmd, #close-look, #close-hist, #close-share { display: none; }
+#close-menu, #close-cmd, #close-hist, #close-share { display: none; }
+/* Your look keeps a Done at the bottom too, under the art, where the thumb ends up */
+#close-look { margin-top: auto; min-height: 52px; flex: none; }
 .sheet-label { font-size: 13px; color: var(--muted); margin: 10px 0 -2px; }
 .sheet .seg button { min-height: 50px; border-radius: 14px; font-size: 18px; }
 .sheet button.big {
@@ -747,7 +752,9 @@ body.poison-on .poison-start { display: none; }
 #rng-open .die { display: block; }
 #rng-close { display: none; }
 .rng-dice { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.rng-dice button { min-height: 56px; font-size: 20px; font-weight: 800; background: #000; }
+.rng-dice button { min-height: 64px; font-size: 18px; font-weight: 800; background: #000;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.rng-dice .dicon { width: 26px; height: 26px; flex: none; color: var(--accent); }
 .roll-show {
   position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.92);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
@@ -905,8 +912,9 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 @media (max-width: 340px) { .rng-dice button { font-size: 17px; } }
 @media (orientation: landscape) and (max-height: 480px) {
   .rng-dice { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .rng-dice button { min-height: 48px; font-size: 17px; }
-  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .rng-dice button { min-height: 52px; font-size: 15px; gap: 2px; }
+  .rng-dice .dicon { width: 20px; height: 20px; }
+  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + var(--sab)); }
   .sheet > h2:first-of-type { font-size: 24px; margin-bottom: 2px; }
   .sheet button.big { padding: 6px 0; font-size: 22px; }
   .sheet-label { margin-top: 4px; }
@@ -914,7 +922,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 
 /* Short phones: tighter sheets, so the menu fits (or nearly) without scrolling */
 @media (orientation: portrait) and (max-height: 700px) {
-  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + var(--sab)); }
   .sheet-x { top: calc(8px + env(safe-area-inset-top)); }
   .sheet > h2:first-of-type { font-size: 26px; margin-bottom: 2px; }
   .sheet .seg button { min-height: 44px; }
