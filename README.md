@@ -82,7 +82,10 @@ its player. It isn't a player itself.
   random player. Before anyone's life has changed, a random player means "who
   goes first". Every phone and the table show the same result at the same time.
 - **Breaks**: ⋯ → Take a break. Others can call you back once, and your phone
-  buzzes, beeps and, where allowed, shows a notification.
+  buzzes, beeps and, where allowed, shows a notification. Taking a break asks
+  to allow notifications and signs the phone up for a push, so the call-back
+  reaches it locked too, with the app paused ("You're being called back to the
+  table"). On an iPhone that needs the app added to the home screen.
 
 ### Log, revert and reset
 
@@ -222,6 +225,20 @@ Put the address it prints (`wss://biorhythm-sync.<your-subdomain>.workers.dev`)
 in `SYNC_URL` in `app/env.js`, and the site's address in `ALLOWED_ORIGINS` in
 `server/wrangler.toml`.
 
+Call-backs pushed to locked phones need a key pair (VAPID). The public half is
+`VAPID_PUBLIC` in `app/env.js`; the private half is the Worker's secret, set
+once from `server/` (without it, call-backs reach only phones whose app is
+still running):
+
+```sh
+npx wrangler secret put VAPID_PRIVATE_KEY < ~/.config/biorhythm/vapid-private.jwk.json
+```
+
+A new pair: `node -e` with `crypto.generateKeyPairSync('ec', {namedCurve: 'P-256'})`,
+the private key exported as a JWK, the public one as the last 65 bytes of its
+SPKI form in base64url. Phones signed up with the old key sign up again on
+their next break.
+
 After that it deploys itself: a `git push` to `main` that changes `server/`
 deploys the sync server first, from the commit being pushed, and stops the push
 if the deploy fails (`.githooks/pre-push`; set up once with
@@ -230,7 +247,7 @@ with `SKIP_WORKER_DEPLOY=1 git push`. By hand: `scripts/deploy-worker.sh HEAD`.
 
 The site: serve the repo root from GitHub Pages (Settings → Pages → Deploy from branch →
 `main` / root). `.nojekyll` is included. The service worker (`sw.js`) exists
-only for call-back notifications on Android. It caches nothing, so a reload
+only for call-back notifications (from the app, and from pushes). It caches nothing, so a reload
 always gets the latest version.
 
 ## Licence and credits

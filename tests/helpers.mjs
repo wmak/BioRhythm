@@ -103,6 +103,12 @@ export async function hold(page, locator, side, ms = 900) {
   await page.mouse.up()
 }
 
+// Answers the app's own question box (app/ask.js): OK (the box's main button), or Cancel
+export async function answer(page, ok = true) {
+  await expect(page.locator('#ask-sheet')).toBeVisible()
+  await page.locator(ok ? '#ask-ok' : '#ask-cancel').click()
+  await expect(page.locator('#ask-sheet')).toBeHidden()
+}
 // The Commander damage card at the top is folded at first: open it on Taken (default) or Dealt
 export async function showCmd(page, view = 'taken') { await page.locator(`#cmd-view-${view}`).click() }
 export async function openMenu(page) { await page.locator('#menu').click() }

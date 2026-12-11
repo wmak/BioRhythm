@@ -1,6 +1,7 @@
 // BioRhythm. This file starts the app: it loads each part (app/*.js) and opens the game named
 // in the address, if any. Start reading at app/sync.js for how a game works.
 import {$, DEMO, demo, store} from './app/env.js'
+import {ask} from './app/ask.js'
 import './app/insets.js'
 import {cleanCode, lobbyByLink, useSeat} from './app/lobby.js'
 import {myName} from './app/prefs.js'
@@ -18,7 +19,7 @@ import './app/mana.js'
 import {sendGoodbyes} from './app/goodbyes.js'
 
 // ---------- Deep link: #CODE joins directly ----------
-export function openFromHash() {
+export async function openFromHash() {
   // An invite link is #CODE. (Old links may carry ~ and relay details after it: ignored. An old
   // 4-letter code still gets as far as the server, which says there's no such game.)
   const hashCode = cleanCode(location.hash.slice(1).split('~')[0])
@@ -29,7 +30,12 @@ export function openFromHash() {
   if (!myName && !hasCopy(hashCode)) { lobbyByLink(hashCode); $('name').focus(); return }
   // L6: a link to another game, opened mid-game, asks first, and keeps this game on the phone
   // (going back to its link picks up where it was)
-  if (room && !confirm(`Leave game ${roomCode} and join ${hashCode}?`)) { history.replaceState(null, '', '#' + roomCode); return }
+  if (room) {
+    const here = roomCode
+    const yes = await ask({title: `Join game ${hashCode}?`, text: `You'll leave game ${here}. It stays on this phone: open its link again to pick up where it was.`, ok: 'Join'})
+    if (roomCode !== here) return // the game changed while the question was open
+    if (!yes) { history.replaceState(null, '', '#' + roomCode); return }
+  }
   // (a table too: it stops without leaving, so its seats and layout stay in that game)
   if (tableMode) { leaveTable({leave: false, forget: false}).then(() => startTable(hashCode, null)); return }
   const go = () => startGame(hashCode, null)

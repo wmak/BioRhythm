@@ -1,13 +1,13 @@
 // The player's screen: my life, the other players' cards, 1v1, counters, commander damage, breaks.
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark} from './dice.js'
-import {$, CMD_LETHAL, POISON_LETHAL, artBg, store} from './env.js'
+import {$, CMD_LETHAL, POISON_LETHAL, VAPID_PUBLIC, artBg, store} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {openRevert, renderLastLog, rollText, tapRows} from './log.js'
 import {allPlayers, allTableSeats, artOf, cmdArt, cmdLabel, currentEpoch, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
 import {myArt} from './prefs.js'
 import * as St from './store.js'
-import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, setBreakOn} from './sync.js'
+import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, sendPush, setBreakOn} from './sync.js'
 import {tableMode} from './table.js'
 
 export function renderMe() {
@@ -209,10 +209,24 @@ export function renderBreak() {
 }
 
 export function setBreak(on) {
-  if (on && 'Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission().catch(() => {})
-  }
+  if (on) pushSignup()
   setBreakOn(on)
+}
+// Taking a break: ask to show notifications (in the tap itself, as browsers require), and sign
+// up for pushes, so a call-back reaches this phone even locked with the app paused. The server
+// sends a push with no text to the address the browser gives (see server/push.js) and sw.js
+// shows the notification. Without notifications allowed, a call-back is only seen in the app.
+async function pushSignup() {
+  try {
+    if (!('Notification' in window)) return
+    if (Notification.permission === 'default') await Notification.requestPermission()
+    if (Notification.permission !== 'granted' || !('PushManager' in window) || !navigator.serviceWorker) return
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(r, 10000))])
+    if (!reg?.pushManager) return
+    const key = Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+    const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key})
+    if (sub?.endpoint) sendPush(sub.endpoint)
+  } catch (err) { console.warn('push sign-up', err?.message) }
 }
 $('menu-break').onclick = () => { $('menu-sheet').close(); setBreak(!me?.brk) }
 $('me-back').onclick = () => setBreak(false)
@@ -241,7 +255,7 @@ export function breakCalled(name) {
   if ('Notification' in window && Notification.permission === 'granted') {
     // Android Chrome only allows notifications through a service worker
     const opts = {body: msg, tag: 'biorhythm-break', renotify: true, vibrate: [300, 150, 300, 150, 300],
-      icon: 'icon.svg', data: {url: location.href}}
+      icon: 'icon.svg', data: {url: location.href, at: Date.now()}}
     navigator.serviceWorker?.getRegistration?.().then(reg => reg
       ? reg.showNotification('BioRhythm', opts)
       : new Notification('BioRhythm', opts)).catch(() => {})

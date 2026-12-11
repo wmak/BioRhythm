@@ -156,6 +156,29 @@ test('switching to 1v1 mid-game changes everyone and hides commander damage and 
   await expect(a.locator('#duel-me-life')).toHaveText('19')
 })
 
+// A stand-in for the browser's push service: notifications allowed, and a made-up push address
+const pushStub = () => {
+  Object.defineProperty(Notification, 'permission', {get: () => 'granted'})
+  PushManager.prototype.getSubscription = async () => null
+  PushManager.prototype.subscribe = async () => { window.__pushed = true; return {endpoint: 'https://fcm.googleapis.com/fcm/send/test-ben'} }
+}
+test('break: a call-back is also pushed to the phone (so it hears of it locked), and nobody else sees where', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben', {init: pushStub})
+  const code = await host(a)
+  await join(b, code)
+  const pushes = () => a.evaluate(c => fetch('/__demo/pushes?room=' + c, {method: 'POST'}).then(r => r.json()), code)
+  await openMenu(b)
+  await b.locator('#menu-break').click()
+  await expect(b.locator('#me-break')).toBeVisible()
+  // Ben's phone signed up, and its address reached the server
+  await expect.poll(() => b.evaluate(() => !!window.__pushed)).toBe(true)
+  await expect(b.locator('#status-dot')).not.toHaveClass(/sending/)
+  await card(a, 'Ben').locator('.callback').click()
+  await expect(b.locator('#me-break-sub')).toHaveText(/Ann called you back/)
+  await expect.poll(pushes).toEqual(['https://fcm.googleapis.com/fcm/send/test-ben'])
+  expect(await a.evaluate(() => JSON.stringify(localStorage))).not.toContain('fcm.googleapis')
+})
+
 test('break: one call back per break', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)

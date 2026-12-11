@@ -27,7 +27,7 @@
 //          back from seed (this phone's copy) if it has expired.
 //          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
 //   ops {ops: [{id, to, kind, d, src?, i?, base, tt}]}   changes to anyone's counters
-//   profile {profile} · break {on} · call {to} · mode {ledger} · roll {sides} · pick {mode, asker?}
+//   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides} · pick {mode, asker?}
 //   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
 //   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
 //   connection of its own. The player (with a table's seats) leaves as with leave; the answer is
@@ -139,8 +139,11 @@ export async function uidOf(secret) {
 }
 
 export class RoomCore {
-  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}, saveMs = SAVE_MS, groupMs = null}) {
+  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}, saveMs = SAVE_MS, groupMs = null, push = null}) {
     this.store = store
+    // push(endpoint): sends a push with no text to a phone's push service (see Game.call). The
+    // Worker's does it for real; the local test server's records it. A failed one is let go.
+    this.push = push
     this.code = code
     this.gate = {blocked: async () => null, strike: () => {}, create: async () => null, ...gate}
     this.conns = conns
@@ -191,7 +194,7 @@ export class RoomCore {
     this.firstSaved = log[0]?.n ?? null
     if (st.caps && typeof st.caps === 'object') this.caps = st.caps
     if (!this.rowBudget && Number.isFinite(st.rows?.left) && Number.isFinite(st.rows?.at)) this.rowBudget = {left: st.rows.left, at: st.rows.at}
-    this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {},
+    this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {}, push: st.push ?? {},
       prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched})
     if (this.groupMs) this.g.groupMs = this.groupMs
     return this.g
@@ -280,7 +283,7 @@ export class RoomCore {
         // (written last, with the rows this save spends already taken from the budget, so a room
         // waking from hibernation doesn't start with a full one, see ROWS)
         const rows = {left: this.rowsLeft() - writes.size - 1, at: this.now()}
-        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
+        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, push: s.push ?? {}, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
           prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
       }
       const run = () => { for (const [k, w] of writes) { if (w) this.store.put(k, w.value, w.text); else this.store.delete(k) } }
@@ -416,6 +419,7 @@ export class RoomCore {
     if (out.error) console.warn('game error', out.error?.message)
     if (cap && out.store) this.cap(cap).left -= 1
     this.publish(conn, uid, out)
+    if (out.push && this.push) Promise.resolve().then(() => this.push(out.push)).catch(err => console.warn('push not sent', err?.message))
     if (m.type === 'kick' && out.removed.includes(m.to)) {
       const to = this.online().get(m.to)
       if (to) { this.send(to, {type: 'kicked', by: uid}); this.later(() => { to.close(4403, 'removed'); this.closed(to) }) }

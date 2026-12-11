@@ -41,6 +41,14 @@ const server = createServer(async (req, res) => {
     res.writeHead(204).end()
     return
   }
+  // Tests: the pushes a room has sent (it records them instead of reaching a push service), as
+  // JSON [endpoint, …] (?room=CODE)
+  if (path === '/__demo/pushes' && req.method === 'POST') {
+    if (![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { res.writeHead(403).end(); return }
+    const code = new URL(req.url, 'http://x').searchParams.get('room')
+    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(pushes.get(code) ?? []))
+    return
+  }
   // Tests: a room deleted as the real server does 24 hours after its last activity (?room=CODE)
   if (path === '/__demo/forget' && req.method === 'POST') {
     if (![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(req.headers.origin)) { res.writeHead(403).end(); return }
@@ -90,6 +98,7 @@ server.listen(PORT, '127.0.0.1', () => console.log(`demo server on http://127.0.
 // at ws://127.0.0.1:PORT/room/CODE, with rooms kept in memory. Tests and local runs use it.
 const rooms = new Map() // code -> {core, conns, queue}
 const forcedLimit = new Map() // room code (or '*') -> {retryMs, why}, from /__demo/limit
+const pushes = new Map() // room code -> [endpoint, …]: pushes the room would have sent (see /__demo/pushes)
 function roomFor(code) {
   let r = rooms.get(code)
   if (r && r.core.expired() && !r.conns.size) { rooms.delete(code); r = null }
@@ -103,7 +112,8 @@ function roomFor(code) {
   const gate = {blocked, strike: blocked} // (a wrong guess is checked the same way)
   // The test server (--no-reload): quick taps join one Log line within half a second, matching
   // the test pages' faster timers (tests/helpers.mjs LOG_GROUP_MS)
-  r = {core: new RoomCore({store, conns: () => [...conns], code, trustUid: true, gate, groupMs: LIVE_RELOAD ? null : 500}), conns, queue: Promise.resolve()}
+  const push = async endpoint => { pushes.set(code, [...(pushes.get(code) ?? []), endpoint]) }
+  r = {core: new RoomCore({store, conns: () => [...conns], code, trustUid: true, gate, push, groupMs: LIVE_RELOAD ? null : 500}), conns, queue: Promise.resolve()}
   rooms.set(code, r)
   return r
 }

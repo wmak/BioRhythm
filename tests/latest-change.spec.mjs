@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, card, tapHalf, openCreate, openMenu, closeSheet, track} from './helpers.mjs'
+import {phone, host, join, card, tapHalf, openCreate, openMenu, closeSheet, track, answer} from './helpers.mjs'
 
 // The newest Log line under the Commander damage card (hidden from the Menu), and the table display
 // on a computer: a full screen button, and every seat facing the same way.
@@ -56,6 +56,35 @@ test('on a computer the table has a full screen button and every seat faces the 
   await expect(t.locator('#t-full')).toHaveAttribute('aria-label', 'Leave full screen')
   await t.locator('#t-full').click()
   await expect.poll(() => t.evaluate(() => !!document.fullscreenElement)).toBe(false)
+})
+
+test('in full screen on a computer the table asks inside the app: renaming a seat, removing a player', async ({browser}) => {
+  const t = await phone(browser, 'Table', {width: 1280, height: 800}), a = await phone(browser, 'Ann')
+  await newTable(t)
+  await join(a, await t.locator('#t-code').getAttribute('data-code'))
+  await expect(t.locator('#seats .seat-name', {hasText: 'Ann'})).toBeVisible()
+  await t.locator('#t-full').click()
+  await expect.poll(() => t.evaluate(() => !!document.fullscreenElement)).toBe(true)
+  // ✎ on a seat of the table's own (in Seats): the name is asked for in the app, and Cancel keeps it
+  await t.locator('#t-seats').click()
+  const seat = t.locator('#seats .seat', {has: t.locator('.seat-rename')}).first()
+  const before = await seat.locator('.seat-name').textContent()
+  await seat.locator('.seat-rename').click()
+  await expect(t.locator('#ask-input')).toHaveValue(before)
+  await answer(t, false)
+  await expect(seat.locator('.seat-name')).toHaveText(before)
+  await seat.locator('.seat-rename').click()
+  await t.locator('#ask-input').fill('Dana')
+  await t.locator('#ask-input').press('Enter')
+  await expect(t.locator('#seats .seat-name', {hasText: 'Dana'})).toBeVisible()
+  // Remove, from the connection page: asked in the app, still in full screen
+  await t.locator('#t-share').click()
+  await t.locator('#share-who').getByRole('button', {name: 'Remove Ann'}).click()
+  await expect(t.locator('#ask-title')).toHaveText('Remove Ann?')
+  expect(await t.evaluate(() => !!document.fullscreenElement)).toBe(true)
+  await answer(t)
+  await expect(a.locator('#lobby')).toBeVisible()
+  expect(await t.evaluate(() => !!document.fullscreenElement)).toBe(true)
 })
 
 test('a table phone (a touch screen) keeps the far row facing away and has a full screen button', async ({browser}) => {

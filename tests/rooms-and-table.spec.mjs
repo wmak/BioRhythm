@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown, showCmd} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown, showCmd, answer} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's connection page.
@@ -174,13 +174,13 @@ test("a table that opens another game's link keeps its seats in the first game",
   await expect(tiles).toHaveCount(3, {timeout: 8000})
   const seatsA = await t.locator('#seats .seat').count()
   const codeB = await host(q)
-  t.once('dialog', d => d.accept())
   await t.evaluate(code => { location.hash = code }, codeB)
+  await answer(t)
   await expect(t.locator('#t-code')).toHaveAttribute('data-code', codeB)
   await wait(p, 2000)
   await expect(tiles).toHaveCount(3)
-  t.once('dialog', d => d.accept())
   await t.evaluate(code => { location.hash = code }, codeA)
+  await answer(t)
   await expect(t.locator('#t-code')).toHaveAttribute('data-code', codeA)
   await expect(t.locator('#seats .seat-name', {hasText: 'Pat'})).toBeVisible()
   await expect(t.locator('#seats .seat')).toHaveCount(seatsA)

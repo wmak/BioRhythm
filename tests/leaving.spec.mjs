@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, card, openMenu, wait, showCmd} from './helpers.mjs'
+import {phone, host, join, table, card, openMenu, wait, showCmd, answer} from './helpers.mjs'
 
 // A player who leaves says goodbye, but only the phones connected at that moment hear it. Every
 // phone keeps the list of who left and passes it on, so a phone that was asleep (or couldn't
@@ -136,8 +136,8 @@ test('removed by another player: every sheet that was open closes', async ({brow
   await b.locator('#hist-open').click()
   await expect(b.locator('#hist-sheet')).toBeVisible()
   await a.locator('#share').click()
-  a.once('dialog', d => d.accept())
   await a.locator('#share-who').getByRole('button', {name: 'Remove Ben'}).click()
+  await answer(a)
   await expect(b.locator('#lobby')).toBeVisible()
   await expect(b.locator('#code-error')).toContainText('removed')
   expect(await b.evaluate(() => document.querySelectorAll('dialog[open]').length)).toBe(0)

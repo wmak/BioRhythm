@@ -26,6 +26,8 @@
 //            their own taps right after one count as after it
 //   built    {run, seq} a game brought back from a phone's copy: the copy's run and last event
 //   untouched  true from being brought back until anything at all happens (see room-core hello)
+//   push     {[id]: endpoint} where to send a phone a push when it's called back from a break
+//            (its browser's push service: see cleanPush). Kept here only, never sent to phones.
 //
 // An event: {n, at, k, who, by, d, af, ...}
 //   k: 'l' life, 'c' commander damage, 'p' poison, 't' tax, 'r' new game or reset, 'rs' restore,
@@ -70,6 +72,13 @@ const EVENT_KINDS = new Set(['l', 'c', 'p', 't', 'r', 'rs', 'v', 'x'])
 export const cleanText = (s, max = 40) => typeof s === 'string'
   ? s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, max) : ''
 export const cleanColor = c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#9a93ad'
+// A phone's push address: only on the browsers' own push services (Chrome, Firefox, Safari,
+// Edge), so the server never sends a request anywhere else a phone names
+const PUSH_HOSTS = /^(fcm\.googleapis\.com|android\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[\w-]+\.notify\.windows\.com)$/
+export const cleanPush = e => {
+  if (typeof e !== 'string' || e.length > 600) return null
+  try { const u = new URL(e); return u.protocol === 'https:' && !u.username && !u.password && !u.port && PUSH_HOSTS.test(u.hostname) ? u.href : null } catch { return null }
+}
 // Commander art: only an address on Scryfall's image server (phones load the picture from there)
 export const scryfallArt = u => typeof u === 'string' && u.length <= 300 && /^https:\/\/cards\.scryfall\.io\/[\w\-./?=&]+$/.test(u) ? u : null
 export const okLife = n => Number.isInteger(n) && n >= LIFE_MIN && n <= LIFE_MAX
@@ -251,6 +260,7 @@ export class Game {
       delete this.players[k]
       if (own(this.s.ids, k)) delete this.s.ids[k]
       if (own(this.s.rew, k)) delete this.s.rew[k]
+      if (this.s.push && own(this.s.push, k)) delete this.s.push[k]
       if (this.s.floor?.s && own(this.s.floor.s, k)) delete this.s.floor.s[k]
       out.removed.push(k)
     }
@@ -298,6 +308,7 @@ export class Game {
         case 'profile': res = isObj(msg.profile) ? (Object.assign(me, cleanProfile(msg.profile, me.kind)), out.players.add(uid), true) : 'invalid'; break
         case 'break': res = this.setBreak(uid, !!msg.on, now, out); break
         case 'call': res = this.call(uid, msg.to, out); break
+        case 'push': res = this.setPush(uid, msg.endpoint); break
         case 'reset': res = this.rewindOp(uid, id, () => this.reset(uid, msg.start, now, out, msg.base), out); break
         case 'revert': res = this.rewindOp(uid, id, () => this.revert(uid, msg.to, now, out), out); break
         case 'restore': res = this.rewindOp(uid, id, () => this.restore(uid, msg.to, now, out), out); break
@@ -549,12 +560,21 @@ export class Game {
     out.players.add(uid)
     return true
   }
-  // Calling someone back from their break: once per break
+  // Calling someone back from their break: once per break. Their phone also gets a push if it
+  // signed up for one (out.push: its address), so it hears of it even locked, with the app paused
   call(uid, to, out) {
     const p = this.player(to)
     if (!p || p.hidden || !p.brk || p.brkCalled || to === uid) return 'invalid'
     p.brkCalled = this.players[uid].name
     out.players.add(to)
+    if (this.s.push && own(this.s.push, to)) out.push = this.s.push[to]
+    return true
+  }
+  // A phone's push address (sent when it takes a break, see app/player.js pushSignup)
+  setPush(uid, endpoint) {
+    const e = cleanPush(endpoint)
+    if (!e || this.players[uid].kind !== 'phone') return 'invalid'
+    ;(this.s.push ??= {})[uid] = e
     return true
   }
 

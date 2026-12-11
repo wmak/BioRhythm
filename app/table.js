@@ -3,6 +3,7 @@
 // and they stay when the table sleeps; the table only keeps where each seat sits and faces.
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark, openRng} from './dice.js'
+import {ask} from './ask.js'
 import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, demo, ms, shortCode, store, touchRoom} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {cleanCode, lobbyByLink, randomCode} from './lobby.js'
@@ -294,9 +295,9 @@ export function renderTable() {
         ed.className = 'seat-rename'
         ed.textContent = '✎'
         ed.setAttribute('aria-label', 'Rename this seat')
-        ed.onclick = e => {
+        ed.onclick = async e => {
           e.stopPropagation()
-          const name = prompt('Name for this seat', own[id].name)?.trim()
+          const name = (await ask({title: 'Name for this seat', value: own[id].name, ok: 'Save'}))?.trim()
           if (name) St.control({type: 'seat', act: 'rename', seat: id, name: name.slice(0, 16)})
         }
         seat.append(ed)

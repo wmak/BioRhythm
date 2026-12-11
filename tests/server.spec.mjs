@@ -1,7 +1,8 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, wait} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, wait, answer} from './helpers.mjs'
 import {RoomCore, CAPS, ROW_CHARS} from '../server/room-core.js'
 import {Game} from '../server/game.js'
+import {vapidPush} from '../server/push.js'
 
 // The sync server: surviving a restart (every deploy drops every connection), and phones too old
 // for the server.
@@ -102,9 +103,9 @@ test('removing a connected player takes them out at once, and they can join agai
   await expect(myLife(b)).toHaveText('19')
   let sockets = 0
   b.on('websocket', () => { sockets++ })
-  a.once('dialog', d => d.accept())
   await a.locator('#share').click()
   await a.locator('#share-who .who', {hasText: 'Ben'}).getByRole('button', {name: 'Remove Ben'}).click()
+  await answer(a)
   // Ben's phone is out of the game, told why, and offered the code to join again
   await expect(b.locator('#lobby')).toBeVisible()
   await expect(b.locator('#code-error')).toHaveText(/You were removed from game/)
@@ -727,4 +728,22 @@ test('room storage: seats added, changed and removed over and over leave nothing
   expect(Object.keys(core.g.s.floor.s).length).toBeLessThanOrEqual(2)
   expect(core.g.budgets.size).toBeLessThanOrEqual(1001)
   core.discard()
+})
+
+test('a push has no text and is signed with the app key, which the push service can check', async () => {
+  const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify'])
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey)
+  let sent
+  const status = await vapidPush('https://fcm.googleapis.com/fcm/send/abc', {privateJwk: JSON.stringify(jwk), subject: 'https://wmak.github.io',
+    now: 1_800_000_000_000, fetch: async (url, init) => { sent = {url, init}; return {status: 201} }})
+  expect(status).toBe(201)
+  expect(sent.url).toBe('https://fcm.googleapis.com/fcm/send/abc')
+  expect(sent.init).toMatchObject({method: 'POST', headers: {TTL: '600', Urgency: 'high'}})
+  expect(sent.init.body).toBeUndefined()
+  const [, head, claims, sig, k] = sent.init.headers.Authorization.match(/^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/)
+  expect(JSON.parse(Buffer.from(head, 'base64url'))).toEqual({typ: 'JWT', alg: 'ES256'})
+  expect(JSON.parse(Buffer.from(claims, 'base64url'))).toEqual({aud: 'https://fcm.googleapis.com', exp: 1_800_000_000 + 12 * 3600, sub: 'https://wmak.github.io'})
+  // k is the app's public key (as phones sign up with it), and the signature checks with it
+  const pub = await crypto.subtle.importKey('raw', Buffer.from(k, 'base64url'), {name: 'ECDSA', namedCurve: 'P-256'}, false, ['verify'])
+  expect(await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, pub, Buffer.from(sig, 'base64url'), new TextEncoder().encode(`${head}.${claims}`))).toBe(true)
 })

@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openMenu, openCreate, wait, showCmd} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openMenu, openCreate, wait, showCmd, answer} from './helpers.mjs'
 
 // A change waits for its sender and its player to be awake at the same time. Phones sleep all the
 // time, so whoever is awake with the player delivers what an absent sender queued: the table if
@@ -91,10 +91,10 @@ test('removing a player who is not coming back removes them on every phone', asy
   await expect(card(c, 'Ben')).toBeVisible()
   await asleep(b)
   await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
-  a.once('dialog', d => d.accept())
   // Remove is in the player list on the connection page
   await a.locator('#share').click()
   await a.locator('#share-who .who', {hasText: 'Ben'}).getByRole('button', {name: 'Remove Ben'}).click()
+  await answer(a)
   await expect(a.locator('#share-who')).not.toContainText('Ben')
   await a.locator('#share-sheet .sheet-x').click()
   await expect(card(a, 'Ben')).toHaveCount(0)

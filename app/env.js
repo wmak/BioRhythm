@@ -21,6 +21,9 @@ export const testroom = new URLSearchParams(location.search).has('testroom') ? {
 export const SPEED = testroom ? Math.max(1, +(new URLSearchParams(location.search).get('speed') ?? testroom.DEFAULT_SPEED) || 1) : 1
 export const ms = n => Math.round(n / SPEED)
 export const APP_ID = 'biorhythm.wmak.io'
+// The public half of the key the server signs pushes with (server/push.js; the private half is
+// the Worker's secret VAPID_PRIVATE_KEY). Phones sign up for pushes with it (app/player.js).
+export const VAPID_PUBLIC = 'BF7z03StKBqhgyT-FssGTGpDBFU-XTHaVA0JKYXkiZelW1Z44KRkrcb1VK2wI8qxjr_vzcHCahtFColQMfkmtY8'
 // Game codes: 6 characters from 31, with look-alikes left out (no 0/O, 1/I/L). About 890 million
 // codes; the server only lets a phone join a game someone created, and limits guessing.
 export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'

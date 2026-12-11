@@ -1,5 +1,6 @@
 // The share sheet, the menu, reset, and sheet close buttons.
 import qrcode from '../vendor/qrcode.js'
+import {ask} from './ask.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
 import {paintPartners} from './lobby.js'
@@ -83,9 +84,9 @@ function renderWho() {
     return li
   }
   const seats = id => tableSeatsOf(id).map(t => t.name).join(', ')
-  const remove = (id, name, here) => () => {
+  const remove = (id, name, here) => async () => {
     const what = here ? `Their phone leaves the game; they can join again with the code.` : `Every phone will drop them. If they come back, they show up again.`
-    if (!confirm(`Remove ${name} from this game? ${what}`)) return
+    if (!await ask({title: `Remove ${name}?`, text: what, ok: 'Remove', danger: true})) return
     removePlayer(id)
     renderWho()
   }

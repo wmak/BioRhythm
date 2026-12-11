@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait, showCmd} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait, showCmd, answer} from './helpers.mjs'
 
 // What a phone sends: changes and controls kept on the phone until the server answers, sent
 // again (once) after a lost answer, a dead connection or a refresh, and never lost or doubled.
@@ -24,8 +24,8 @@ test('opening another game\'s link mid-game keeps me in the first game', async (
   await join(b, first)
   const second = await host(c)
   await expect(card(a, 'Ben')).toBeVisible()
-  b.once('dialog', d => d.accept())
   await b.evaluate(code => { location.hash = code }, second)
+  await answer(b)
   await expect(card(b, 'Cat')).toBeVisible()
   // Ann's game still has Ben, his phone just isn't there
   await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
@@ -248,8 +248,8 @@ test('a table removed by a player keeps its layout, like a phone keeps its game'
   await expect(t.locator('#seats .seat-name', {hasText: 'Ann'})).toBeVisible()
   await expect.poll(() => t.evaluate(code => !!localStorage.getItem('biorhythm:layout:' + code), code)).toBe(true)
   await a.locator('#share').click()
-  a.once('dialog', d => d.accept())
   await a.locator('#share-who').getByRole('button', {name: 'Remove Table'}).click()
+  await answer(a)
   await expect(t.locator('#lobby')).toBeVisible()
   await expect(t.locator('#code-error')).toContainText('removed')
   expect(await t.evaluate(code => [localStorage.getItem('biorhythm:layout:' + code), localStorage.getItem('biorhythm:snap:' + code)].every(Boolean), code)).toBe(true)
@@ -266,8 +266,8 @@ test('a table that vanished without Exit can be removed from a phone, seats and 
   await a.locator('#share').click()
   const row = a.locator('#share-who .who', {hasText: 'Not connected'})
   await expect(row).toContainText('Seat 1', {timeout: 8000})
-  a.once('dialog', d => d.accept())
   await row.getByRole('button', {name: 'Remove Table'}).click()
+  await answer(a)
   await expect(row).toHaveCount(0, {timeout: 5000})
   await a.locator('#share-sheet .sheet-x').click()
   await expect(a.locator('#me-cmdbox .cmd-cell-name', {hasText: 'Seat 1'})).toBeHidden()
@@ -284,8 +284,8 @@ test('a table removed by a player keeps who sits where, and asks for no new seat
   const before = await layout()
   expect(before.filter(Boolean)).toHaveLength(4)
   await a.locator('#share').click()
-  a.once('dialog', d => d.accept())
   await a.locator('#share-who').getByRole('button', {name: 'Remove Table'}).click()
+  await answer(a)
   await expect(t.locator('#lobby')).toBeVisible()
   expect(await layout()).toEqual(before)
   const asked = await t.evaluate(code => (JSON.parse(localStorage.getItem('biorhythm:ctl:' + code)) ?? []).filter(c => c.msg.type === 'seat' && c.st !== 'acked'), code)

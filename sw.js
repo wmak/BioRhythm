@@ -1,7 +1,22 @@
 // BioRhythm service worker. It exists so Android can show a real system notification when
-// someone calls you back from a break. No offline caching: every request goes to the network,
-// so a reload always gets the latest code.
-const VERSION = '2026-12-09.2'
+// someone calls you back from a break: from the app itself while it runs, and from a push the
+// server sends (server/push.js) when the phone is locked or the app is paused. No offline
+// caching: every request goes to the network, so a reload always gets the latest code.
+const VERSION = '2026-12-11.1'
+const TAG = 'biorhythm-break'
+
+// A call-back, pushed with no text (so nothing to decrypt). The app on screen says so itself; if
+// the app has just shown its own notification (it names who called), that one stays, quietly.
+self.addEventListener('push', e => {
+  e.waitUntil((async () => {
+    const tabs = await self.clients.matchAll({type: 'window', includeUncontrolled: true})
+    if (tabs.some(c => c.visibilityState === 'visible')) return
+    const recent = (await self.registration.getNotifications({tag: TAG})).find(n => Date.now() - (n.data?.at ?? 0) < 120000)
+    if (recent) return self.registration.showNotification(recent.title, {body: recent.body, tag: TAG, renotify: false, icon: 'icon.svg', data: recent.data})
+    return self.registration.showNotification('BioRhythm', {body: "You're being called back to the table", tag: TAG, renotify: true,
+      vibrate: [300, 150, 300, 150, 300], icon: 'icon.svg', data: {url: self.registration.scope, at: Date.now()}})
+  })())
+})
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))

@@ -474,3 +474,24 @@ test("leaving with changes still on their way: they're carried out first", () =>
   expect(g.players.ann).toBeUndefined()
   expect(out.acks.at(-1)).toEqual({id: 'bye1', ok: true})
 })
+
+test("push: a phone's push address is never shown to phones, is used on a call-back, and must be a push service's", () => {
+  const g = newGame()
+  // Only the browsers' own push services, so the server never sends a request anywhere a phone names
+  for (const [i, e] of ['https://evil.example/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://u:p@fcm.googleapis.com/x', 42].entries()) {
+    expect(send(g, 'ben', {type: 'push', id: `bad${i}`, endpoint: e}).acks[0]).toMatchObject({ok: false})
+  }
+  const e = 'https://updates.push.services.mozilla.com/wpush/v2/abc'
+  expect(send(g, 'ben', {type: 'push', id: 'p1', endpoint: e}).acks[0]).toMatchObject({ok: true})
+  expect(JSON.stringify(g.welcome('ann'))).not.toContain('mozilla')
+  expect(JSON.stringify(g.view('ben'))).not.toContain('mozilla')
+  // Called back from a break: the push goes to Ben's address
+  send(g, 'ben', {type: 'break', id: 'b1', on: true})
+  expect(send(g, 'ann', {type: 'call', id: 'c1', to: 'ben'}).push).toBe(e)
+  // Ann never signed up: her call-back sends no push
+  send(g, 'ann', {type: 'break', id: 'b2', on: true})
+  expect(send(g, 'ben', {type: 'call', id: 'c2', to: 'ann'}).push).toBeUndefined()
+  // Leaving takes the address with the player
+  send(g, 'ben', {type: 'leave', id: 'l1'})
+  expect(g.s.push.ben).toBeUndefined()
+})

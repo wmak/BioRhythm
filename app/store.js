@@ -57,7 +57,7 @@ const uid = () => [...crypto.getRandomValues(new Uint8Array(9))].map(b => b.toSt
 export const serverNow = () => Date.now() + S.offset
 const REWIND = new Set(['reset', 'revert', 'restore'])
 // Only the newest of these means anything: an older one still waiting is replaced
-const LATEST = new Set(['profile', 'mode', 'break'])
+const LATEST = new Set(['profile', 'mode', 'break', 'push'])
 // Done in the moment: one pressed offline and still not sent a minute later is dropped (a roll
 // or a revert arriving an hour later, when the game has moved on, would only confuse)
 const MOMENT = new Set(['roll', 'pick', 'revert', 'restore', 'call', 'kick'])

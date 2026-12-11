@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {host, join, myLife, card, tapHalf, wait, track, inject} from './helpers.mjs'
+import {host, join, myLife, card, tapHalf, wait, track, inject, answer} from './helpers.mjs'
 
 // Hostile and careless input, from the adversarial review. A hostile phone is played by a raw
 // connection to the room (inject in helpers.mjs; it never runs the app). The server carries out
@@ -153,8 +153,8 @@ test('L5 art that isn\'t a Scryfall image address is never shown', async ({brows
 test('L6 opening another game\'s link mid-game asks first, and cancelling stays put', async ({browser}) => {
   const {a, code} = await pair(browser)
   await tapHalf(a.locator('#tap-minus'), 'left', 2)
-  a.once('dialog', d => d.dismiss())
   await a.evaluate(() => { location.hash = '#ZZZZZZ' })
+  await answer(a, false)
   await a.waitForTimeout(500)
   await expect(a.locator('#room-label')).toHaveAttribute('data-code', code) // still in the first game
   await expect(a.locator('#room-label')).toHaveText(code.slice(0, 3)) // the header shows the first 3 letters

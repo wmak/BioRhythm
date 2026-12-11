@@ -254,6 +254,8 @@ export const restoreTo = n => St.control({type: 'restore', to: n})
 export const setMode = ledger => St.control({type: 'mode', ledger})
 export const setBreakOn = on => St.control({type: 'break', on})
 export const callBackTo = id => St.control({type: 'call', to: id})
+// Where the server sends a push when I'm called back from a break (see app/player.js pushSignup)
+export const sendPush = endpoint => St.control({type: 'push', endpoint})
 
 // ---------- Connection ----------
 // No way to reach anyone: the phone is offline, or it has had no connection to the sync server

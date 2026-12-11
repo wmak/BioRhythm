@@ -12,6 +12,7 @@
 // and it may start 20 games an hour. Only phones that aren't already in the game are limited.
 import {DurableObject} from 'cloudflare:workers'
 import {RoomCore, ROOM_TTL_MS} from './room-core.js'
+import {vapidPush} from './push.js'
 
 const CODE_RE = /^\/room\/([A-Z0-9]{4,8})$/
 // While phones are connected: close connections that stopped pinging. Setting an alarm is billed
@@ -77,6 +78,14 @@ export class Room extends DurableObject {
         strike: async conn => { const ms = await limiter(conn).strike(); return ms > 0 ? {retryMs: ms, why: 'guesses'} : null },
         create: async conn => { const ms = await limiter(conn).create(); return ms > 0 ? {retryMs: ms} : null },
       },
+      // A call-back to a phone on a break: a push with no text through its browser's push service
+      // (signed with the secret VAPID_PRIVATE_KEY: npx wrangler secret put VAPID_PRIVATE_KEY).
+      // Without the secret, call-backs reach only phones whose app is still running.
+      push: env.VAPID_PRIVATE_KEY ? async endpoint => {
+        const subject = (env.ALLOWED_ORIGINS || '').split(',')[0].trim() || 'https://wmak.github.io'
+        const status = await vapidPush(endpoint, {privateJwk: env.VAPID_PRIVATE_KEY, subject})
+        if (status >= 300) console.warn('push', status)
+      } : null,
     })
     this.queue = Promise.resolve()
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))

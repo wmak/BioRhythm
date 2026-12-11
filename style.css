@@ -1179,3 +1179,16 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 /* Wizards' Fan Content Policy notice, small at the foot of the home page */
 .fan-notice { margin: 8px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); opacity: .7; text-align: center; }
 .fan-notice a { color: inherit; }
+
+/* ---------- A question asked inside the app (app/ask.js) ---------- */
+.ask {
+  width: min(360px, calc(100vw - 32px)); margin: auto; padding: 20px;
+  border: 1px solid var(--line); border-radius: var(--card-radius, 14px); background: #000; color: var(--text);
+}
+.ask[open] { display: flex; flex-direction: column; gap: 12px; }
+.ask::backdrop { background: rgba(0,0,0,.7); }
+.ask h2 { margin: 0; font-size: 20px; }
+.ask-text { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.ask-text[hidden], .ask input[hidden] { display: none; }
+.ask-btns { display: flex; gap: 8px; margin-top: 4px; }
+.ask-btns button { flex: 1 1 0; min-height: 48px; }
