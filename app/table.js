@@ -494,13 +494,14 @@ $('t-log').onclick = () => { renderHistory(); $('hist-sheet').showModal() }
 $('t-reset').onclick = () => openReset()
 $('t-first').onclick = () => openRng()
 $('t-exit').onclick = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); leaveTable() }
-// Full screen, on a computer only (phones have their own ways, and the header is full there)
+// Full screen: on a computer, and on a table phone too (hides the phone's own bars). Browsers
+// without it (Safari on an iPhone) get no button
 const paintFull = () => {
   const on = !!document.fullscreenElement
   $('t-full').textContent = on ? '⤓' : '⛶'
   $('t-full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen')
 }
-$('t-full').hidden = !(onDesktop() && document.fullscreenEnabled)
+$('t-full').hidden = !document.fullscreenEnabled
 $('t-full').onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   else document.documentElement.requestFullscreen().catch(() => {})

@@ -58,14 +58,18 @@ test('on a computer the table has a full screen button and every seat faces the 
   await expect.poll(() => t.evaluate(() => !!document.fullscreenElement)).toBe(false)
 })
 
-test('a table phone (a touch screen) keeps the far row facing away and has no full screen button', async ({browser}) => {
+test('a table phone (a touch screen) keeps the far row facing away and has a full screen button', async ({browser}) => {
   const context = await track(await browser.newContext({viewport: {width: 844, height: 390}, hasTouch: true, isMobile: true, reducedMotion: 'reduce'}))
   const t = await context.newPage()
   t.on('pageerror', err => { throw err })
   await newTable(t)
   await expect(t.locator('#seats .seat-inner')).toHaveCount(4)
   expect(await t.locator('#seats .seat-inner').evaluateAll(els => els.map(e => e.dataset.rot))).toEqual(['180', '180', '0', '0'])
-  await expect(t.locator('#t-full')).toBeHidden()
+  await expect(t.locator('#t-full')).toBeVisible()
+  await t.locator('#t-full').tap()
+  await expect.poll(() => t.evaluate(() => !!document.fullscreenElement)).toBe(true)
+  await t.locator('#t-full').tap()
+  await expect.poll(() => t.evaluate(() => !!document.fullscreenElement)).toBe(false)
 })
 
 // Counts the notes the page plays (each chime is two)
