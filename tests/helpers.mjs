@@ -112,6 +112,8 @@ export async function answer(page, ok = true) {
 // The Commander damage card at the top is folded at first: open it on Taken (default) or Dealt
 export async function showCmd(page, view = 'taken') { await page.locator(`#cmd-view-${view}`).click() }
 export async function openMenu(page) { await page.locator('#menu').click() }
+// Reset is in the Menu on a phone (the table display keeps it in its header)
+export async function openReset(page) { await openMenu(page); await page.locator('#menu-reset').click() }
 export async function closeSheet(page, id) { await page.locator(`#${id} .sheet-x`).click() }
 
 // A hostile phone: a raw connection to the room that sends whatever it's told, without running

@@ -9,23 +9,30 @@
 // it then gets instant display, queuing while asleep, retries and reset/revert handling for free.
 
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? Math.round(v) : 0))
+export const LIFE_LO = -999, LIFE_HI = 9999
+// The most one change can move a counter: from the lowest life to the highest
+export const MAX_D = LIFE_HI - LIFE_LO
 
 export const CHANGES = {
-  life: (s, op) => ({...s, life: clamp(s.life + op.d, -999, 9999)}),
+  // A life change with set (a total typed in) makes life exactly that, whatever else changed it
+  // meanwhile; d is still the difference it made where it was typed (for the Log, and for a
+  // server from before set, which adds d instead)
+  life: (s, op) => ({...s, life: clamp(op.set ?? s.life + op.d, LIFE_LO, LIFE_HI)}),
   cmd: (s, op) => {
     // (only the counters' own entries: a source named like something every object has isn't one)
     const arr = [...(Object.hasOwn(s.cmd, op.src) && Array.isArray(s.cmd[op.src]) ? s.cmd[op.src] : [0, 0])]
     const next = clamp((arr[op.i] || 0) + op.d, 0, 999)
     const applied = next - (arr[op.i] || 0)
     arr[op.i] = next
-    return {...s, cmd: {...s.cmd, [op.src]: arr}, life: clamp(s.life - applied, -999, 9999)} // commander damage is also life loss
+    return {...s, cmd: {...s.cmd, [op.src]: arr}, life: clamp(s.life - applied, LIFE_LO, LIFE_HI)} // commander damage is also life loss
   },
   poison: (s, op) => ({...s, poison: Math.max(0, Math.min(99, s.poison + op.d))}),
   tax: (s, op) => { const tax = [...s.tax]; tax[op.i] = clamp((tax[op.i] || 0) + op.d, 0, 99); return {...s, tax} },
 }
 export const kindOf = op => op.kind || 'life'
 export function validChange(op) {
-  if (!op || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > 200) return false
+  if (!op || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > MAX_D) return false
+  if (op.set !== undefined) return kindOf(op) === 'life' && Number.isInteger(op.set) && op.set >= LIFE_LO && op.set <= LIFE_HI
   if (op.kind === 'cmd') return typeof op.src === 'string' && op.src.length <= 40 && [0, 1].includes(op.i)
   if (op.kind === 'tax') return [0, 1].includes(op.i)
   return true

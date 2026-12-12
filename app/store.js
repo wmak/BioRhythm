@@ -14,7 +14,7 @@
 // Everything else I do (a reset, a roll, my name…) is a control: kept on the phone with its own
 // id until the server answers, sent before my changes, and sent again (same id, so it runs once)
 // on every connection and whenever an answer is overdue.
-import {applyChange, countersOf, validChange} from '../server/rules.js'
+import {MAX_D, applyChange, countersOf, validChange} from '../server/rules.js'
 import {undoneSet} from '../server/game.js'
 import {ms, store as ls} from './env.js'
 
@@ -32,7 +32,7 @@ const KIND = {life: 'l', cmd: 'c'}
 const GROUP_MS = Math.max(500, ms(2500))
 
 export const S = {code: null, self: null, game: null, players: {}, log: [], offset: 0, welcomed: false}
-// {id, to, kind, d, src?, i?, base, tt, st, sent?, at?, mark?, run?}. base: the reset or revert
+// {id, to, kind, d, set?, src?, i?, base, tt, st, sent?, at?, mark?, run?}. base: the reset or revert
 // it was made after (null: made before this phone had ever heard the game, filled in when sent)
 let outbox = []
 let welcomedAt = 0 // when the latest welcome (or reload) came (see ABSENT_MS)
@@ -243,7 +243,7 @@ const canTake = o => o.st === 'new' && !o.sent
 export function change(to, op) {
   if (!validChange(op)) return false
   const base = myRewind() ?? S.game?.rewind ?? null
-  const o = {to, kind: op.kind || 'life', d: op.d, ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {}), base}
+  const o = {to, kind: op.kind || 'life', d: op.d, ...(op.set !== undefined ? {set: op.set} : {}), ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {}), base}
   // A change that would do nothing (− on poison at 0) isn't kept: it would only cancel a later +
   const shown = S.players[to] ? view(to) : null
   if (shown && sameCounters(applyChange(shown, o), countersOf(shown))) return false
@@ -266,7 +266,9 @@ const sameCounters = (a, b) => flat(a) === flat(b)
 // same as making them one after the other. Counters that stop at 0 (poison, commander damage,
 // tax) don't add up across a change of direction: at 0, − then + is 1, but −1+1 is nothing. Life
 // has no floor that matters (−999), so its taps both ways add up.
-const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && Math.abs(a.d + b.d) <= 200 &&
+// (a life total typed in stays a change of its own: taps before it don't count after it, and taps
+// after it go after it)
+const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && Math.abs(a.d + b.d) <= MAX_D && a.set === undefined && b.set === undefined &&
   ((a.kind || 'life') === 'life' || Math.sign(a.d) === Math.sign(b.d))
 // Unsent changes to one counter, made after the same reset, become one change before they go,
 // even with changes to other counters between them (a long offline backlog: fewer to send)

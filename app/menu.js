@@ -8,7 +8,7 @@ import {lastLogOn, setLastLogOn} from './log.js'
 import {changeSound, connectionState, setChangeSound} from './player.js'
 import {allPlayers, allTableSeats, isTable, playerRec, tableSeatsOf} from './peers.js'
 import * as St from './store.js'
-import {leaveGame, me, removePlayer, resetGame, room, roomCode, roomUrl, selfUserId, setMode} from './sync.js'
+import {leaveGame, me, removePlayer, resetGame, room, roomCode, roomUrl, selfUserId, setMode, setMyLife} from './sync.js'
 import {tableMode} from './table.js'
 
 // ---------- Share sheet ----------
@@ -52,7 +52,9 @@ function paintConn() {
     connecting: ['Connecting…', 'Reaching the game server.'],
     sending: ['Sending…', company.length ? `Your changes are on their way to ${andList(company)}.` : 'Your changes are on their way to the game server.'],
     live: ['Connected', `In the game with ${andList(company)}.`],
-    waiting: ['Connected', 'Nobody else is in this game yet. Share the code to invite them.'],
+    waiting: ['Connected', Object.keys(allPlayers()).length + allTableSeats().length
+      ? 'Everyone else is asleep or gone.'
+      : 'Nobody else is in this game yet. Share the code to invite them.'],
   }[s.kind]
   $('conn-title').textContent = title
   $('conn-detail').textContent = detail
@@ -140,7 +142,6 @@ export function openReset() {
   paintReset()
   $('reset-sheet').showModal()
 }
-$('reset-open').onclick = openReset
 $('menu-reset').onclick = openReset
 $('reset-cancel').onclick = () => $('reset-sheet').close()
 // The game's mode, or the one I just chose if the server hasn't answered yet; repainted when it
@@ -202,4 +203,18 @@ for (const d of document.querySelectorAll('dialog')) {
 // Relative path, so its scope is this folder both locally and under /biorhythm/ on GitHub Pages.
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('service worker', err))
+}
+
+// Set life total: my life typed in, from -999 to 9999 (the game's limits)
+$('menu-set-life').onclick = async () => {
+  $('menu-sheet').close()
+  let text = '', value = String(me?.life ?? '')
+  for (;;) {
+    const v = await ask({title: 'Set life total', text, ok: 'Set', value, inputMode: 'numeric'})
+    if (v === null || !me) return
+    const n = Number(v.trim().replace('−', '-'))
+    if (v.trim() && Number.isInteger(n) && n >= -999 && n <= 9999) { setMyLife(n); return }
+    text = 'Enter a whole number from −999 to 9999'
+    value = v // asked again with what was typed, to correct
+  }
 }

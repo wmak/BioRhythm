@@ -27,20 +27,44 @@ export function renderArtSlots() {
     pick.className = 'art-pick has'
     pick.hidden = !myArt[i]
     pick.style.backgroundImage = myArt[i] ? `url(${myArt[i].thumb})` : ''
-    // Tap the art to step through the card's other printings
-    if (myArt[i]?.name) { pick.classList.add('cycle'); pick.onclick = () => nextPrinting(i, pick) }
+    // Tap the art to step through the card's other printings: right half forward, left half back
+    if (myArt[i]?.name) {
+      pick.classList.add('cycle')
+      pick.onclick = e => { const r = pick.getBoundingClientRect(); nextPrinting(i, pick, e.clientX < r.left + r.width / 2 ? -1 : 1) }
+    }
     // Or search Scryfall for the commander and use its art
     const search = document.createElement('input')
     search.className = 'art-search'
     search.type = 'search'
-    search.placeholder = count === 2 ? `Find partner ${i ? 'B' : 'A'}…` : 'Find your commander…'
+    search.placeholder = count === 2 ? `Partner ${i ? 'B' : 'A'}…` : 'Find your commander…'
     search.autocomplete = 'off'
     search.spellcheck = false
     search.value = myArt[i]?.name ?? ''
     const list = document.createElement('div')
     list.className = 'art-results'
-    search.oninput = () => suggestCards(search.value, list, name => useCardArt(i, name, search, list))
-    slot.append(search, list, pick)
+    const box = document.createElement('div')
+    box.className = 'art-search-box'
+    const x = document.createElement('button')
+    x.className = 'art-search-x'
+    x.type = 'button'
+    x.textContent = '×'
+    x.setAttribute('aria-label', 'Clear search')
+    x.hidden = !search.value
+    x.onpointerdown = e => e.preventDefault() // keep focus in the box, so the keyboard stays up
+    x.onclick = () => {
+      search.value = ''
+      x.hidden = true
+      suggestCards('', list)
+      search.focus()
+    }
+    search.onfocus = () => liftSearch(search)
+    search.onblur = dropSearch
+    search.oninput = () => {
+      x.hidden = !search.value
+      suggestCards(search.value, list, name => useCardArt(i, name, search, list))
+    }
+    box.append(search, x)
+    slot.append(box, list, pick)
     if (myArt[i]?.artist) {
       const credit = document.createElement('div')
       credit.className = 'art-credit'
@@ -58,6 +82,34 @@ export function renderArtSlots() {
     return slot
   }))
 }
+
+// On a phone the keyboard covers the bottom half of the screen, where the suggestions would be:
+// while the search box has focus, scroll the sheet so the box is at the top (with room added at
+// the bottom so it can scroll that far), and again whenever the keyboard changes the view.
+let lifted = null, dropTimer = null
+function liftSearch(search) {
+  clearTimeout(dropTimer)
+  lifted = search
+  const sheet = $('look-sheet')
+  sheet.classList.add('searching')
+  requestAnimationFrame(() => {
+    if (lifted !== search) return
+    // Just under the sheet's ✕, which stays at the top of the screen
+    const under = sheet.querySelector('.sheet-x')?.getBoundingClientRect().bottom ?? sheet.getBoundingClientRect().top
+    sheet.scrollTop += search.getBoundingClientRect().top - under - 10
+    // The suggestions get the space between the box and the keyboard, and scroll within it
+    const room = (window.visualViewport?.height ?? innerHeight) - search.getBoundingClientRect().bottom - 12
+    sheet.style.setProperty('--search-room', Math.max(120, room) + 'px')
+  })
+}
+function dropSearch() {
+  lifted = null
+  // Later, so a tap on a suggestion lands before the sheet's extra room goes
+  clearTimeout(dropTimer)
+  dropTimer = setTimeout(() => { if (!lifted) $('look-sheet').classList.remove('searching') }, 400)
+}
+window.visualViewport?.addEventListener('resize', () => { if (lifted?.isConnected) liftSearch(lifted) })
+$('look-sheet').addEventListener('close', () => { lifted = null; $('look-sheet').classList.remove('searching') })
 
 export async function loadImage(file) {
   const url = URL.createObjectURL(file)
@@ -135,8 +187,9 @@ export async function fillArtUrls() {
 
 
 // ---------- Commander art from Scryfall ----------
-// Name suggestions come from Scryfall's autocomplete; picking one looks the card up once and
-// loads its art crop from Scryfall's image server (cards.scryfall.io, which has no limit).
+// Name suggestions come from Scryfall's autocomplete (or an `is:commander` search); picking one
+// looks the card up once and loads its art crop from Scryfall's image server (cards.scryfall.io,
+// which has no limit).
 // Scryfall's limits (scryfall.com/docs/api/rate-limits): autocomplete 10/s, /cards/named 2/s,
 // and a 429 locks you out for 30s. So: typing is debounced, one request runs at a time with
 // at least 250ms between autocompletes and 500ms between named lookups, results are cached
@@ -170,6 +223,27 @@ export function sfFetch(path, signal) {
   sfChain = run.catch(() => {})
   return run
 }
+// "Commanders only" (on unless turned off): name suggestions come from a search for
+// `is:commander` instead of the name autocomplete. That search is 2/s, the same as named lookups.
+export let sfCommandersOnly = store.get('biorhythm:sfCommanders', true) !== false
+$('art-commanders').checked = sfCommandersOnly
+$('art-commanders').onchange = e => {
+  sfCommandersOnly = e.target.checked
+  store.set('biorhythm:sfCommanders', sfCommandersOnly)
+  // Search again for a box that's showing suggestions
+  const box = [...document.querySelectorAll('.art-search')].find(s => s.value.trim() && s.parentElement.nextElementSibling?.childElementCount)
+  box?.dispatchEvent(new Event('input'))
+}
+async function cardNames(q, signal) {
+  if (!sfCommandersOnly) return (await sfFetch(`/cards/autocomplete?q=${encodeURIComponent(q)}`, signal)).data || []
+  try {
+    const data = await sfFetch(`/cards/search?unique=cards&order=name&q=${encodeURIComponent(q + ' is:commander')}`, signal)
+    return (data.data || []).map(c => c.name)
+  } catch (err) {
+    if (err.message === 'Scryfall 404') return [] // Scryfall's answer for "no cards match"
+    throw err
+  }
+}
 export const sfBusyMsg = '<p class="hint">Search busy, try again in a moment.</p>'
 export function suggestCards(q, list, onPick) {
   clearTimeout(sfTimer)
@@ -179,20 +253,46 @@ export function suggestCards(q, list, onPick) {
   sfTimer = setTimeout(async () => {
     sfAbort = new AbortController()
     try {
-      const data = await sfFetch(`/cards/autocomplete?q=${encodeURIComponent(q)}`, sfAbort.signal)
-      list.replaceChildren(...(data.data || []).slice(0, 8).map(name => {
+      const names = await cardNames(q, sfAbort.signal)
+      list.replaceChildren(...names.slice(0, 8).map(name => {
         const b = document.createElement('button')
         b.className = 'art-result'
         b.textContent = name
         b.onclick = () => onPick(name)
         return b
       }))
-      if (!data.data?.length) list.innerHTML = '<p class="hint">No cards found.</p>'
+      if (!names.length) list.innerHTML = '<p class="hint">No cards found.</p>'
     } catch (err) {
       if (err.name !== 'AbortError') list.innerHTML = sfBusyMsg
     }
   }, 300)
 }
+// Every artwork the card was printed with, each once, as its best copy: the sharpest (Scryfall's
+// own quality mark: a high-resolution scan, a low-resolution one, or a placeholder), then a plain
+// printing rather than a promo, online-only, special edition (numbered, special foils…) or etched
+// one (washed-out art), then the copy at `preferUrl`. One /cards/search call (2/s).
+// shownIll: the artwork of `preferUrl`, which may have been kept as a better copy of it.
+export async function artPrints(card, preferUrl) {
+  const path = (card.prints_search_uri || '').replace(SCRYFALL, '')
+  if (!path.startsWith('/cards/search')) throw new Error('no printings')
+  const data = await sfFetch(path)
+  const all = (data.data || []).map(c => {
+    const face = c.image_uris ? c : c.card_faces?.[0]
+    if (!face?.image_uris?.art_crop) return null
+    return {
+      url: face.image_uris.art_crop, artist: face.artist ?? c.artist ?? '', ill: face.illustration_id ?? c.illustration_id,
+      res: {highres_scan: 0, lowres: 1}[c.image_status] ?? 2,
+      special: !!(c.promo || c.digital || c.set_type === 'promo' || c.promo_types?.length || c.frame_effects?.includes('etched')),
+    }
+  }).filter(Boolean)
+  const rank = p => [p.res, p.special ? 1 : 0, p.url === preferUrl ? 0 : 1]
+  const better = (p, q) => { const x = rank(p), y = rank(q); for (const k in x) if (x[k] !== y[k]) return x[k] < y[k]; return false }
+  const best = new Map()
+  for (const p of all) if (p.ill && (!best.has(p.ill) || better(p, best.get(p.ill)))) best.set(p.ill, p)
+  const prints = all.filter(p => !p.ill || best.get(p.ill) === p).map(({url, artist, ill}) => ({url, artist, ill}))
+  return {prints, shownIll: all.find(p => p.url === preferUrl)?.ill ?? null}
+}
+
 export async function useCardArt(i, name, input, list) {
   list.innerHTML = '<p class="hint">Loading art…</p>'
   try {
@@ -217,31 +317,24 @@ export async function useCardArt(i, name, input, list) {
 // Other printings of the chosen commander: one search request the first time the art is tapped
 // (same throttle and back-off as the rest), then stepping through costs no API calls because
 // the images come from cards.scryfall.io.
-export async function nextPrinting(i, el) {
+export async function nextPrinting(i, el, step = 1) {
   const a = myArt[i]
   if (!a?.name || el.classList.contains('busy')) return
   el.classList.add('busy')
   try {
-    let prints = a.prints
+    // A list kept with the art (lists kept before v3 could repeat a picture or prefer worse copies)
+    let prints = a.printsV === 3 && a.prints, shownIll = null
     if (!prints) {
       const card = await sfFetch(`/cards/named?exact=${encodeURIComponent(a.name)}`)
-      const path = (card.prints_search_uri || '').replace(SCRYFALL, '')
-      if (!path.startsWith('/cards/search')) throw new Error('no printings')
-      const data = await sfFetch(path)
-      prints = (data.data || []).map(c => {
-        const face = c.image_uris ? c : c.card_faces?.[0]
-        return face?.image_uris?.art_crop ? {url: face.image_uris.art_crop, artist: face.artist ?? c.artist ?? '', ill: face.illustration_id ?? c.illustration_id} : null
-      }).filter(Boolean)
-      // Several printings share the same artwork; keep each picture once
-      prints = prints.filter((p, k) => !p.ill || prints.findIndex(q => q.ill === p.ill) === k)
+      ;({prints, shownIll} = await artPrints(card, a.url))
     }
     if (prints.length < 2) { el.classList.remove('busy'); return }
-    const cur = a.printIdx ?? Math.max(0, prints.findIndex(p => p.url === a.url))
-    const idx = (cur + 1) % prints.length
+    const cur = Math.max(0, prints.findIndex(p => p.url === a.url || (shownIll && p.ill === shownIll)))
+    const idx = (cur + step + prints.length) % prints.length
     const img = await loadImage(await (await fetch(prints[idx].url)).blob())
     const thumb = makeThumb(img)
     if (!thumb) throw new Error('image too large')
-    setArt(i, {full: downscale(img, ART_FULL_PX, .8), thumb, name: a.name, artist: prints[idx].artist, url: prints[idx].url, prints, printIdx: idx})
+    setArt(i, {full: downscale(img, ART_FULL_PX, .8), thumb, name: a.name, artist: prints[idx].artist, url: prints[idx].url, prints, printsV: 3, printIdx: idx})
   } catch (err) {
     console.warn('printings', err)
   }

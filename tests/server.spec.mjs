@@ -119,8 +119,11 @@ test('removing a connected player takes them out at once, and they can join agai
   await wait(b, 15000)
   expect(sockets).toBe(0)
   await expect(card(c, 'Ben')).toHaveCount(0)
-  // Joining again works, and carries on where he was
-  await join(b, code)
+  // Opening the game's link again asks first (it can't tell a link from his phone reloading),
+  // and Join again carries on where he was
+  await b.goto(`/?testroom#${code}`)
+  await answer(b)
+  await expect(b.locator('#game')).toBeVisible()
   await expect(myLife(b)).toHaveText('19')
   await expect(card(a, 'Ben')).toBeVisible({timeout: 6000})
   await expect(card(c, 'Ben').locator('.l')).toHaveText('19', {timeout: 6000})

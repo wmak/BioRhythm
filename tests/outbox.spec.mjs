@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait, showCmd, answer} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openMenu, wait, showCmd, answer, openReset} from './helpers.mjs'
 
 // What a phone sends: changes and controls kept on the phone until the server answers, sent
 // again (once) after a lost answer, a dead connection or a refresh, and never lost or doubled.
@@ -65,7 +65,7 @@ test('a reset and taps made offline survive a refresh, go once when back, and a 
   await expect(card(b, 'Ann')).toHaveClass(/offline/, {timeout: 6000})
   // Nothing seems to happen offline, so the reset is pressed twice
   for (let i = 0; i < 2; i++) {
-    await a.locator('#reset-open').click()
+    await openReset(a)
     await a.locator('#reset').click()
   }
   // The dot says something is waiting to go
@@ -97,14 +97,14 @@ test('a reset whose answer was lost doesn\'t make later taps late', async ({brow
   await expect(card(a, 'Ben')).toBeVisible()
   await wait(a, 2000) // (nothing else of Ann's waiting for an answer)
   await a.evaluate(() => { window.__dropReplies = 1 })
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await wait(a, 6000) // the reset goes again, and is recognised as the same one
   await expect.poll(() => b.evaluate(async () => (await import('/app/store.js')).S.log.some(e => e.k === 'r' && e.by))).toBe(true)
   // Someone else resets after it; Ann's taps after that still count
   await tapHalf(b.locator('#tap-minus'), 'left', 2)
   await expect(card(a, 'Ben').locator('.l')).toHaveText('18')
-  await b.locator('#reset-open').click()
+  await openReset(b)
   await b.locator('#reset').click()
   await expect(card(a, 'Ben').locator('.l')).toHaveText('20')
   await tapHalf(a.locator('#tap-minus'), 'left', 1)

@@ -43,6 +43,10 @@ export const SYNC_URL = LOCAL
 export const COLORS = ['#f9e29c', '#f4a6a6', '#a8e6b0', '#a7c7f9', '#cdb4f6', '#f7b2d9', '#99e2d6', '#f6c89f']
 // Phones that kept one of the old default colours move to the pastel in the same place
 export const OLD_COLORS = ['#f5b942', '#ef5b5b', '#4ade80', '#60a5fa', '#c084fc', '#f472b6', '#2dd4bf', '#fb923c']
+// 8 more to pick from, spread to fill the defaults' gaps in hue and lightness
+export const MORE_COLORS = ['#ec8d7a', '#d2ea97', '#c4ecfe', '#8ca0ea', '#d98dc9', '#f6f3dc', '#72c298', '#a9aab4']
+// Phones that picked one of the earlier 8 move to the new one in the same place
+export const OLD_MORE_COLORS = ['#f9b4a0', '#d4ec9a', '#bfe6f5', '#b5bdf7', '#e3b3ef', '#e8d3b0', '#b7f0d8', '#d6d6e0']
 export const HOLD_MS = 450
 export const HOLD_REPEAT_MS = 350
 export const HOLD_STEP = 5
@@ -108,7 +112,14 @@ forgetOldRooms()
 
 // Commander names: short form ("Thrasios, Triton Hero" -> "Thrasios"), shared in each player's
 // record as cmdNames so others can label partners by name instead of A / B
-export const shortCmd = n => (n || '').split(/,| \/\/ /)[0].trim()
+// A commander's short name, for small labels: up to a comma or " // ", and a title after " the "
+// when all before it is a name (Thrasios, Triton Hero → Thrasios; Tymna the Weaver → Tymna;
+// Prince Imrahil the Fair → Prince Imrahil). " of " is kept: Agent of the Iron Throne stays whole.
+export function shortCmd(n) {
+  const s = (n || '').split(/,| \/\/ /)[0].trim()
+  const m = s.match(/^(.+?) the /i)
+  return m && m[1].split(' ').every(w => /^\p{Lu}/u.test(w)) ? m[1] : s
+}
 // Commander art behind a commander damage tile (unnamed / no art stays black)
 // Art comes from other phones, so only image data (or, for the demo bots, Scryfall's image
 // server) ever goes into a CSS url(): anything else could break out of it. Another phone's

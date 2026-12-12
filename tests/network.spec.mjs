@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, wait, newLogLine, inject, showCmd} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, wait, newLogLine, inject, showCmd, openReset} from './helpers.mjs'
 
 // Network edge cases from the sync review: refreshes, reverts and resets racing each other,
 // phones with wrong clocks, and malformed or hostile messages from other peers.
@@ -81,7 +81,7 @@ test('commander damage sent right after a reset is not lost when the old request
   await showCmd(a, 'dealt')
   const chip = a.locator('#dealt-grid .cmd-chip').first()
   await tapHalf(chip, 'right', 1)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await tapHalf(chip, 'right', 3)
   await expect(myLife(b)).toHaveText('17', {timeout: 20000})
@@ -96,7 +96,7 @@ test('a reset from a phone whose clock is an hour slow still reaches everyone', 
   await tapHalf(a.locator('#tap-minus'), 'left', 2)
   await tapHalf(b.locator('#tap-minus'), 'left', 3)
   await expect(myLife(b)).toHaveText('17')
-  await b.locator('#reset-open').click()
+  await openReset(b)
   await b.locator('#reset').click()
   await expect(myLife(b)).toHaveText('20')
   await expect(myLife(a)).toHaveText('20')
@@ -137,7 +137,7 @@ test('a hostile profile (bad shapes, script in art) breaks nothing', async ({bro
   await a.locator('#hist-sheet .sheet-x').click()
   // A normal reset still works
   await tapHalf(b.locator('#tap-minus'), 'left', 2)
-  await b.locator('#reset-open').click()
+  await openReset(b)
   await b.locator('#reset').click()
   await expect(myLife(b)).toHaveText('20')
   await tapHalf(a.locator('#tap-minus'), 'left', 1)
@@ -151,7 +151,7 @@ test('a phone asleep through a restore shows its restored total at once, and wak
   await expect(card(a, 'Ben')).toBeVisible()
   await tapHalf(b.locator('#tap-minus'), 'left', 2) // Ben 18
   await newLogLine(b)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await expect(myLife(b)).toHaveText('20')
   await b.evaluate(() => { window.__offline = true })

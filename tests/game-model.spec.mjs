@@ -495,3 +495,23 @@ test("push: a phone's push address is never shown to phones, is used on a call-b
   send(g, 'ben', {type: 'leave', id: 'l1'})
   expect(g.s.push.ben).toBeUndefined()
 })
+
+test('a life total typed in lands exactly, even after others changed it; changes up to the whole life range count', () => {
+  const g = newGame()
+  // Ben takes 3 from Ann while Ann types 1200 (from 40): Ann ends at exactly 1200, and the Log
+  // says what really changed
+  ops(g, 'ben', [op('ann', -3)])
+  ops(g, 'ann', [op('ann', 1160, {set: 1200})], T0 + 10)
+  expect(life(g, 'ann')).toBe(1200)
+  expect(rows(g).at(-1)).toMatchObject({who: 'ann', by: 'ann', d: 1163, af: 1200})
+  // A big change without set is one change too (the whole range: -999 to 9999), but no more
+  ops(g, 'ben', [op('ben', 9959)])
+  expect(life(g, 'ben')).toBe(9999)
+  expect(ops(g, 'ben', [op('ben', -10999)]).acks[0]).toMatchObject({ok: false, why: 'invalid'})
+  expect(ops(g, 'ben', [op('ben', -10998)]).acks[0]).toMatchObject({ok: true})
+  expect(life(g, 'ben')).toBe(-999)
+  // set must be a life within the limits, and only on life
+  for (const bad of [op('ann', 1, {set: 10000}), op('ann', 1, {set: 1.5}), op('ann', 1, {set: '5'}), {...op('ann', 1, {set: 5}), kind: 'poison'}])
+    expect(ops(g, 'ann', [bad]).acks[0]).toMatchObject({ok: false, why: 'invalid'})
+  expect(life(g, 'ann')).toBe(1200)
+})

@@ -22,11 +22,13 @@
 //   groupMs: tests only. Quick taps join one Log line within this (test pages run 10x faster).
 //
 // Phones send (JSON):
-//   hello {pv, secret, as: 'phone'|'table', profile, create?, start?, ledger?, resume?, seed?}
+//   hello {pv, secret, as: 'phone'|'table', profile, create?, start?, ledger?, resume?, seed?, rejoin?}
+//     rejoin (pv 3): a player who was removed chose to come back. Without it a removed player's
+//     phone reconnecting by itself is refused (kicked {away: true}), and the phone asks them.
 //          first on every connection. create: start this game. resume: join it, or bring it
 //          back from seed (this phone's copy) if it has expired.
 //          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
-//   ops {ops: [{id, to, kind, d, src?, i?, base, tt}]}   changes to anyone's counters
+//   ops {ops: [{id, to, kind, d, set?, src?, i?, base, tt}]} changes to anyone's counters
 //   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides} · pick {mode, asker?}
 //   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
 //   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
@@ -45,7 +47,7 @@
 //   upd {seq, game?, players?: {id: player|null}, log?, dropped?, ack?}   what one message changed
 //   saved {mark}   everything up to that change is stored (phones keep theirs until then)
 //   join {userId} / left {userId}   who is connected (players stay in the game either way)
-//   nogame / taken / outdated / full / kicked {by} / limited {retryMs, why} / bye   then closes
+//   nogame / taken / outdated / full / kicked {by | away} / limited {retryMs, why} / bye   then closes
 //
 // Pages from before the game server (protocol 1) are told to refresh, and a game that server saved
 // is wiped the first time it's touched: games start fresh.
@@ -56,7 +58,7 @@ export const ROOM_TTL_MS = 24 * 60 * 60 * 1000 // a room is deleted this long af
 // the app that speaks the new one is live. SCHEMA: how a room is saved (a newer server must read
 // what an older one saved, see load).
 export const MIN_PV = 2
-export const PROTOCOL = 2
+export const PROTOCOL = 3 // 3: rejoin, kicked {away}, and life changes past 200 or with set
 export const SCHEMA = 2
 export const MAX_MESSAGE_BYTES = 48 * 1024
 export const CODE_LEN = 6 // older 4-letter codes can never be a game on the server
@@ -492,6 +494,11 @@ export class RoomCore {
       try { block = struck ? await this.gate.strike(conn) : await this.gate.blocked(conn) } catch (err) { return unsure(err) }
       if (block) return limited(block.retryMs, block.why ?? 'guesses')
       meta = this.meta() // the room may have changed while the limiter answered
+    }
+    // Removed while away (asleep, offline): their phone reconnecting by itself doesn't bring them
+    // back; it's told, and asks them. Phones from before pv 3 can't ask, so they come back as before
+    if (this.load() && this.g.player(uid)?.hidden && m.pv >= 3 && !m.rejoin) {
+      this.send(conn, {type: 'kicked', away: true}); conn.close(4403, 'removed'); return
     }
     const now = this.now()
     let made = false

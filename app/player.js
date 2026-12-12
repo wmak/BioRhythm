@@ -10,9 +10,17 @@ import * as St from './store.js'
 import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, sendPush, setBreakOn} from './sync.js'
 import {tableMode} from './table.js'
 
+// A life total with three or more characters (489, -45, 1200) is drawn a step smaller, so it
+// stays clear of the − and + at its sides: --fit scales the font-size where the CSS uses it
+export function setLife(el, life) {
+  const n = String(life).length
+  el.textContent = life
+  el.style.setProperty('--fit', n <= 2 ? 1 : n === 3 ? .8 : .62)
+}
+
 export function renderMe() {
   if (!me) return
-  $('me-life').textContent = me.life
+  setLife($('me-life'), me.life)
   $('me-name').textContent = me.name
   // (also shown in the middle of the mana and storm sheet)
   $('mana-life').textContent = me.life
@@ -96,10 +104,10 @@ export function renderDuel() {
   }
   $('duel-list').replaceChildren(...rows.map((e, i) => {
     const row = document.createElement('div')
-    const time = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+    const time = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})
     if (e.k === 'v' || e.k === 'rs') {
       row.className = 'duel-row reset'
-      row.textContent = `↺ ${name(e.by) ?? e.bn ?? 'Someone'} ${e.k === 'rs' ? 'restored the game from' : 'reverted to'} ${new Date(e.toAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+      row.textContent = `↺ ${name(e.by) ?? e.bn ?? 'Someone'} ${e.k === 'rs' ? 'restored the game from' : 'reverted to'} ${new Date(e.toAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})}`
       return row
     }
     if (e.k === 'x') {
@@ -365,7 +373,7 @@ export function renderOthers() {
     el.style.setProperty('--c', p.color)
     el.dataset.id = id
     const n = document.createElement('span'); n.className = 'n'; n.textContent = p.name
-    const l = document.createElement('span'); l.className = 'l'; l.textContent = p.life
+    const l = document.createElement('span'); l.className = 'l'; setLife(l, p.life)
     // Like a commander damage card: the name is a header on the card, and the commander art sits
     // only behind the number, in a tile of its own
     const tile = document.createElement('div'); tile.className = 'card-tile'
@@ -560,7 +568,7 @@ export function renderCmdBox() {
     const p = all[id]
     const count = p.commanders === 2 ? 2 : 1
     const cell = document.createElement('div')
-    cell.className = 'cmd-cell'
+    cell.className = 'cmd-cell' + (count === 2 ? ' two' : '')
     cell.style.setProperty('--c', p.color)
     const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = p.name
     cell.append(nm)

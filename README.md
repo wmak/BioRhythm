@@ -94,12 +94,13 @@ its player. It isn't a player itself.
 - **Revert**: tap any line in the Log to put the whole game back to just after
   it. That covers everyone's life, commander damage, poison and tax. Later
   changes stay in the Log, greyed out.
-- **↺ Reset** sends everyone back to the starting life. To undo it, tap a line
+- **Reset** (in the Menu; ↺ on the table display) sends everyone back to the starting life. To undo it, tap a line
   from before the reset in the Log to restore that game.
 
-### Your look
+### Name & commander
 
-Pick a colour (16 pastels, or any colour) and commander art. Search Scryfall
+Pick a colour (16 pastels, or any colour), one commander or partners, and
+commander art. Search Scryfall
 for your commander, and tap the art to step through its other printings. The
 artist is credited. Other phones get only the image's address on Scryfall and
 load the picture from there.

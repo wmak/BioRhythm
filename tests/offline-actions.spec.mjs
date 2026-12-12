@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, wait} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, wait, openReset} from './helpers.mjs'
 
 // What happens to what a phone does while it can't reach the server, or just as it reconnects:
 // nothing is sent before a connection's welcome, nothing adds up wrongly, and actions of the
@@ -31,7 +31,7 @@ test('a tap right after my reset that never arrived waits for the new connection
   await expect(card(a, 'Ben')).toBeVisible()
   await tapHalf(a.locator('#tap-minus'), 'left', 3)
   await expect(card(b, 'Ann').locator('.l')).toHaveText('17')
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.evaluate(async () => {
     const sync = await import('/app/sync.js')
     const sleep = n => new Promise(r => setTimeout(r, n))
@@ -105,10 +105,10 @@ test('Reset pressed twice offline resets once, even with my name changed between
   await tapHalf(b.locator('#tap-minus'), 'left', 2)
   await asleep(a)
   await wait(a, 3000)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await a.evaluate(async () => (await import('/app/store.js')).control({type: 'profile', profile: {name: 'Annie'}}))
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await awake(a)
   await expect(myLife(b)).toHaveText('20', {timeout: 6000})
@@ -194,7 +194,7 @@ test('taps made behind my revert that is refused don\'t land in a game someone e
   // Offline: Ann reverts to that line, then taps Ben; meanwhile Ben resets the game
   await a.evaluate(async n => (await import('/app/sync.js')).revertTo(n), line)
   await tapHalf(card(a, 'Ben'), 'left', 7)
-  await b.locator('#reset-open').click()
+  await openReset(b)
   await b.locator('#reset').click()
   await expect(myLife(b)).toHaveText('20')
   // Ann's revert is refused (its line is in the game before the reset), and the taps made after

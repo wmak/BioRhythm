@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, openCreate, SPEED} from './helpers.mjs'
+import {phone, host, openCreate, SPEED, openReset} from './helpers.mjs'
 
 // Small things from the bug pass: old games' saved data, "No connection", the table's landscape
 // lock, the reset dialog's wording, and the test server itself.
@@ -81,7 +81,7 @@ test('the table explains "No connection" on its connection page too, and Exit re
 test('the reset dialog says how to undo a reset', async ({browser}) => {
   const a = await phone(browser, 'Ann')
   await host(a)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await expect(a.locator('#reset-sheet .hint')).toHaveText(/in the Log to restore the game/)
   await expect(a.locator('#reset-sheet .hint')).not.toHaveText(/can't be undone/)
 })

@@ -31,4 +31,9 @@ export const onlineTables = () => [...onlineIds()].filter(isTable).length
 // Commander art: Scryfall addresses each player shares (mine are the pictures kept on this phone)
 export const artOf = id => { const a = St.S.players[id]?.art; return Array.isArray(a) ? a.slice(0, 2) : [] }
 export const cmdArt = (id, i) => id === selfUserId ? myArt[i]?.thumb : artOf(id)[i]
-export const cmdLabel = (names, i, count) => shortCmd(names?.[i]) || (count === 2 ? (i ? 'B' : 'A') : '')
+// (partners whose short names would be the same, two Ellies say, keep their whole names)
+export function cmdLabel(names, i, count) {
+  const short = shortCmd(names?.[i])
+  if (count === 2 && short && short === shortCmd(names?.[1 - i])) return names[i]
+  return short || (count === 2 ? (i ? 'B' : 'A') : '')
+}

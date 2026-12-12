@@ -40,16 +40,8 @@
 
     <button id="open-look" class="look-btn">
       <span class="look-preview" id="look-preview-lobby"></span>
-      <span>Colour &amp; commander art</span>
+      <span>Colour &amp; commander</span>
     </button>
-
-    <div class="field">
-      <span>Your commanders</span>
-      <div class="seg" id="partners-lobby">
-        <button data-n="1">One</button>
-        <button data-n="2">Partners</button>
-      </div>
-    </div>
 
     <!-- One card with two tabs: Join (shown first) and Create -->
     <section class="card tabs-card" id="start-card">
@@ -95,7 +87,6 @@
       </button>
       <button id="hist-open" class="icon-btn text-btn" aria-label="Life history">Log</button>
       <button id="rng-open" class="icon-btn" aria-label="Dice and random picks"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
-      <button id="reset-open" class="icon-btn" aria-label="Reset game">↺</button>
       <button id="menu" class="icon-btn text-btn">Menu</button>
     </header>
 
@@ -253,7 +244,7 @@
 
   <!-- Look sheet -->
   <dialog id="look-sheet" class="sheet">
-    <h2>Your look</h2>
+    <h2>Name &amp; commander</h2>
     <label class="field">
       <span>Name</span>
       <input id="look-name" maxlength="16" autocomplete="nickname" placeholder="Player">
@@ -264,8 +255,13 @@
       <input type="color" id="colour-input" class="colour-input" aria-hidden="true" tabindex="-1">
     </div>
     <div class="field">
-      <span>Commander art <small>(shared with the table)</small></span>
+      <span>Commander <small>(shared with the table)</small></span>
+      <div class="seg" id="partners-look">
+        <button data-n="1">One</button>
+        <button data-n="2">Partners</button>
+      </div>
       <div id="art-slots" class="art-slots"></div>
+      <label class="art-only"><input type="checkbox" id="art-commanders"> Commanders only</label>
     </div>
     <p class="hint">Saved on this phone for next time. Card data and art from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.</p>
     <button id="close-look" class="primary">Done</button>
@@ -366,18 +362,13 @@
   <!-- Menu sheet -->
   <dialog id="menu-sheet" class="sheet">
     <h2>Menu</h2>
-    <div class="sheet-label">Your commanders</div>
-    <div class="seg" id="partners-menu">
-      <button data-n="1">One</button>
-      <button data-n="2">Partners</button>
-    </div>
     <div class="sheet-label" id="mode-menu-label">Game mode (changes it for everyone)</div>
     <div class="seg" id="mode-menu">
       <button data-mode="0">Commander</button>
       <button data-mode="1">1v1</button>
     </div>
-    <div class="sheet-label">Game</div>
-    <button id="menu-look" class="big">Name, colour &amp; art<small>Your name, colour and commander pictures</small></button>
+    <button id="menu-look" class="big">Name &amp; commander<small>Your name, colour, partners and art</small></button>
+    <button id="menu-set-life" class="big">Set life total<small>Type in your life</small></button>
     <button id="menu-first" class="big">Dice &amp; random picks<small>Roll a die, pick an opponent or a player</small></button>
     <button id="menu-break" class="big"><span id="menu-break-label">Take a break</span><small id="menu-break-sub">Others can call you back once</small></button>
     <button id="leave" class="big">Leave game<small>Stop playing in this game on this phone</small></button>

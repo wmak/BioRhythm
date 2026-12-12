@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet, wait, newLogLine, showCmd} from './helpers.mjs'
+import {phone, host, join, myLife, card, tapHalf, hold, openMenu, closeSheet, wait, newLogLine, showCmd, openReset} from './helpers.mjs'
 
 test('host start life reaches the players who join', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
@@ -52,7 +52,7 @@ test('changes for a sleeping player arrive when they wake, and are dropped by a 
   await b.evaluate(() => { window.__offline = true })
   await expect(card(a, 'Ben')).toHaveClass(/offline/, {timeout: 6000})
   await tapHalf(card(a, 'Ben'), 'left', 2)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await b.evaluate(() => { window.__offline = false })
   await expect(myLife(b)).toHaveText('20', {timeout: 10000})
@@ -76,13 +76,13 @@ test('reset asks first; Log revert and undoing a reset work for everyone', async
   await expect(myLife(a)).toHaveText('17')
   await expect(myLife(b)).toHaveText('20')
   // Reset needs a confirmation
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await expect(a.locator('#reset-sheet')).toBeVisible()
   await a.locator('#reset-cancel').click()
   await expect(myLife(a)).toHaveText('17')
   await tapHalf(b.locator('#tap-minus'), 'left', 2) // Ben 18
   await newLogLine(b)
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await expect(myLife(a)).toHaveText('20')
   await expect(myLife(b)).toHaveText('20')
@@ -101,8 +101,9 @@ test('commander damage taken and dealt, partners, lethal at 21', async ({browser
   await join(b, code)
   // Ben plays partners
   await openMenu(b)
-  await b.locator('#partners-menu [data-n="2"]').click()
-  await closeSheet(b, 'menu-sheet')
+  await b.locator('#menu-look').click()
+  await b.locator('#partners-look [data-n="2"]').click()
+  await closeSheet(b, 'look-sheet')
   // Taken: Ann records 3 from Ben's partner A, which also comes off her life
   await showCmd(a)
   const benCell = a.locator('#me-cmdbox .cmd-cell', {hasText: 'Ben'})
@@ -193,4 +194,28 @@ test('break: one call back per break', async ({browser}) => {
   await expect(call).toBeDisabled()
   await b.locator('#me-back').click()
   await expect(b.locator('#me-break')).toBeHidden()
+})
+
+test('Set life total in the Menu sets my life, for everyone, and refuses what is not a life', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {life: 40})
+  await join(b, code)
+  await openMenu(a)
+  await a.locator('#menu-set-life').click()
+  await expect(a.locator('#ask-title')).toHaveText('Set life total')
+  await expect(a.locator('#ask-input')).toHaveValue('40')
+  await a.locator('#ask-input').fill('12000')
+  await a.locator('#ask-ok').click()
+  await expect(a.locator('#ask-text')).toHaveText('Enter a whole number from −999 to 9999')
+  await a.locator('#ask-input').fill('1200')
+  await a.locator('#ask-ok').click()
+  await expect(myLife(a)).toHaveText('1200')
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('1200')
+  // and down again, as far below as it went up
+  await openMenu(a)
+  await a.locator('#menu-set-life').click()
+  await a.locator('#ask-input').fill('-5')
+  await a.locator('#ask-ok').click()
+  await expect(myLife(a)).toHaveText('-5')
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('-5')
 })

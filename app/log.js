@@ -6,7 +6,7 @@ import {me, restoreTo, revertTo, selfUserId} from './sync.js'
 import {cmdLabel, isTable} from './peers.js'
 import {tableMode} from './table.js'
 
-const timeOf = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'})
+const timeOf = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'})
 // A player's name now (or as it was, if they've left), and their colour
 const nameOf = (id, then) => id === selfUserId && me ? me.name : St.S.players[id]?.name ?? then ?? '?'
 const colorOf = id => id === selfUserId && me ? me.color : St.S.players[id]?.color

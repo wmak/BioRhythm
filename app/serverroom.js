@@ -30,7 +30,7 @@ function mySecret() {
 }
 
 // The message format this code speaks (see MIN_PV and PROTOCOL in server/room-core.js)
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 
 // url: the server's address (ws://… or wss://…), without the room. code: the game code.
 // create: this phone is starting the game (only creating makes a room).
@@ -39,7 +39,9 @@ export const PROTOCOL_VERSION = 2
 // hello(): what goes in every hello: {as: 'phone'|'table', profile, start?, ledger?, seed?}
 // onMessage(m): everything the room sends about the game (welcome, reload, upd, saved)
 // onDown(): the connection dropped (nothing more goes until the next one's welcome)
-// onRoomError(kind, info): 'nogame', 'taken', 'outdated', 'kicked', 'full', 'serverold' or
+// rejoin: a player who was removed chose to come back (the Join button, or yes when asked).
+// onRoomError(kind, info): 'nogame', 'taken', 'outdated', 'kicked' ({away}: removed while this
+// phone was away, refused as it reconnected), 'full', 'serverold' or
 //   'limited' (info {retryMs, why: 'guesses' | 'creates'})
 // speed: tests run timers this many times faster. test: the test hooks above.
 // uid: the local demo's windows each play a fixed seat (the local server accepts it)
@@ -51,7 +53,7 @@ function testIdOf(test, uid) {
   localStorage.setItem('testroom:uid', id)
   return id
 }
-export function joinServerRoom({url, code, create = false, resume = false, hello = () => ({}), onMessage, onRoomError, onDown, speed = 1, test = false, uid = null}) {
+export function joinServerRoom({url, code, create = false, resume = false, rejoin = false, hello = () => ({}), onMessage, onRoomError, onDown, speed = 1, test = false, uid = null}) {
   const q = new URLSearchParams(location.search)
   const secret = mySecret()
   const testUid = testIdOf(test, uid)
@@ -100,7 +102,7 @@ export function joinServerRoom({url, code, create = false, resume = false, hello
       const pv = test && q.get('pv') !== null ? +q.get('pv') : PROTOCOL_VERSION // tests: ?pv= plays an older phone
       const extra = hello() ?? {}
       if (!resuming) delete extra.seed
-      sock.send(JSON.stringify({type: 'hello', pv, secret, ...extra, ...(creating ? {create: true} : {}), ...(resuming ? {resume: true} : {}), ...(testUid ? {uid: testUid} : {})}))
+      sock.send(JSON.stringify({type: 'hello', pv, secret, ...extra, ...(creating ? {create: true} : {}), ...(resuming ? {resume: true} : {}), ...(rejoin ? {rejoin: true} : {}), ...(testUid ? {uid: testUid} : {})}))
     }
     sock.onmessage = e => {
       if (ws !== sock || offline) return
@@ -181,6 +183,7 @@ export function joinServerRoom({url, code, create = false, resume = false, hello
       tries = 0
       clearTimeout(lostTimer); lostTimer = null
       creating = false // the room exists now; a reconnect joins it,
+      rejoin = false // (back in: a reconnect needn't say so again)
       resuming = true // or brings it back if the server deleted it while this phone was away
       welcomed = true
       live = true
@@ -192,7 +195,8 @@ export function joinServerRoom({url, code, create = false, resume = false, hello
       for (const id of online) addPeer(id)
       return
     }
-    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'kicked' || m.type === 'full') return refuse(m.type)
+    if (m.type === 'kicked') return refuse('kicked', {away: !!m.away})
+    if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'full') return refuse(m.type)
     if (m.type === 'limited') return refuse('limited', {retryMs: Number(m.retryMs) || 60000, why: m.why === 'creates' ? 'creates' : 'guesses'})
     if (m.type === 'join') return addPeer(m.userId)
     if (m.type === 'left') return removePeer(m.userId)

@@ -144,7 +144,7 @@ test('a sound when someone else changes my life: off until turned on in the Menu
   await expect(a.locator('#menu-sound')).toHaveText('Sound: On')
 })
 
-test('Name, colour & art changes my name during a game, and others see it', async ({browser}) => {
+test('Name & commander changes my name during a game, and others see it', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Bob')
   const code = await host(a)
   await join(b, code)

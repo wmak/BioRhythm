@@ -4,6 +4,7 @@
 // turns what the user does into messages, and redraws whenever anything changes.
 import {joinServerRoom} from './serverroom.js'
 import {addGoodbye, dropGoodbye, sendGoodbyes} from './goodbyes.js'
+import {ask} from './ask.js'
 import {artUrl, fillArtUrls} from './art.js'
 import {showNews} from './dice.js'
 import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, showCode, shortCode, store, testroom, touchRoom} from './env.js'
@@ -35,10 +36,11 @@ export const myProfile = () => ({name: myName || 'Player', color: myColor, comma
 // create: this phone is starting the game. Only creating makes a game on the server; joining a
 // code nobody created gets "no such game" (roomMissing). resume: this phone has this game saved,
 // so if the server has deleted it (a day after its last use) it comes back from that copy.
+// rejoin: a player who was removed chose to come back (see roomMissing).
 // onDown only from the room in use: one left on purpose can give up on its leave seconds later,
 // after this game was opened again, and mustn't mark that new connection as down
-export const connect = (code, {create = false, resume = false, start, ledger} = {}) => { const r = joinServerRoom({
-  url: SYNC_URL, code, create, resume, speed: SPEED, test: !!testroom, uid: demo ? demo.demoUid(tableMode) : null,
+export const connect = (code, {create = false, resume = false, rejoin = false, start, ledger} = {}) => { const r = joinServerRoom({
+  url: SYNC_URL, code, create, resume, rejoin, speed: SPEED, test: !!testroom, uid: demo ? demo.demoUid(tableMode) : null,
   hello: () => ({as: tableMode ? 'table' : 'phone', profile: tableMode ? {name: 'Table'} : myProfile(),
     ...(create ? {start, ledger: !!ledger} : {}), seed: St.seed(), ...(demo ? {demo: demo.demoSetup()} : {})}),
   onMessage: m => { if (roomCode === code) heard(m) },
@@ -105,6 +107,12 @@ export async function roomMissing(code, kind, info = {}) {
     : `No game ${showCode(code)}. Check the code, or start a new game.`
   $('code-error').hidden = false
   openCard('join') // the reason shows on the Join tab, even for whoever started the game
+  // Removed while this phone was away: it reconnected by itself, so ask whether to go back in
+  if (kind === 'kicked' && info.away) {
+    const yes = await ask({title: `You were removed from game ${showCode(code)}`, ok: 'Join again', cancel: 'Not now'})
+    // (unless another game was opened meanwhile)
+    if (yes && !room) wasTable ? startTable(code, null, {rejoin: true}) : startGame(code, null, false, {rejoin: true})
+  }
 }
 
 // ---------- Opening a game ----------
@@ -123,7 +131,7 @@ export function openRoom(code, opts = {}) {
   obs.log('info', 'room opened', {'app.mode': tableMode ? 'table' : 'player'})
 }
 
-export function startGame(code, startLife, ledger = false) {
+export function startGame(code, startLife, ledger = false, {rejoin = false} = {}) {
   lobbyByLink(null)
   if (!myName) { setMyName('Player'); store.set('biorhythm:name', myName) }
   roomCode = code
@@ -135,7 +143,7 @@ export function startGame(code, startLife, ledger = false) {
   const made = startLife == null && !St.hasCopy(code) ? St.starting(code) : null
   if (made) { startLife = made.start; ledger = !!made.ledger } else if (startLife != null) St.noteStarting(code, {start: startLife, ledger})
   pendingStart = startLife ?? null
-  openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), start: startLife, ledger})
+  openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), rejoin, start: startLife, ledger})
   refreshMe()
   fillArtUrls() // art chosen before its address was kept reaches the other phones
   $('lobby').hidden = true
@@ -223,8 +231,18 @@ export let deltaTimer = null
 // My own life: shown at once, with the running change beside it
 export function changeLife(n) {
   if (!me || !selfUserId || !n) return
-  if (!St.change(selfUserId, {kind: 'life', d: n})) return
-  showMyDelta(n)
+  // Counted before the change: it redraws my panel at once, delta included
+  deltaSum += n
+  if (!St.change(selfUserId, {kind: 'life', d: n})) { deltaSum -= n; return }
+  showMyDelta(0)
+}
+// My life set to a number typed in: one change that makes it exactly n
+export function setMyLife(n) {
+  if (!me || !selfUserId || n === me.life) return
+  const d = n - me.life
+  deltaSum += d
+  if (!St.change(selfUserId, {kind: 'life', d, set: n})) { deltaSum -= d; return }
+  showMyDelta(0)
 }
 function showMyDelta(n) {
   deltaSum += n

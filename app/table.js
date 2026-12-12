@@ -74,7 +74,7 @@ function addSeat() {
 }
 const removeSeat = id => { if (!removing().has(id)) St.control({type: 'seat', act: 'remove', seat: id}) }
 
-export function startTable(code, startLife) {
+export function startTable(code, startLife, {rejoin = false} = {}) {
   lobbyByLink(null)
   tableMode = true
   lastOwn = new Set()
@@ -91,7 +91,7 @@ export function startTable(code, startLife) {
   // A game this table started that the server hasn't made yet (reloaded before it answered): start it again
   const made = startLife == null && !St.hasCopy(code) ? St.starting(code) : null
   if (made) startLife = made.start; else if (startLife != null) St.noteStarting(code, {start: startLife, ledger: false})
-  openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), start: startLife, ledger: false})
+  openRoom(code, {create: startLife != null, resume: startLife == null && St.hasCopy(code), rejoin, start: startLife, ledger: false})
   $('lobby').hidden = true
   $('game').hidden = true
   $('table').hidden = false
@@ -451,7 +451,7 @@ $('create-table').onclick = () => startTable(randomCode(), newGameLife)
 $('join-table').onclick = () => {
   const code = cleanCode($('code').value)
   if (code.length !== CODE_LEN) { $('code').focus(); return }
-  startTable(code, null)
+  startTable(code, null, {rejoin: true}) // (pressing Join is choosing to come back, if removed)
 }
 $('t-share').onclick = () => openShare()
 $('t-seats').onclick = () => {

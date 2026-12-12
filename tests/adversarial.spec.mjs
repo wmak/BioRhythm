@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {host, join, myLife, card, tapHalf, wait, track, inject, answer} from './helpers.mjs'
+import {host, join, myLife, card, tapHalf, wait, track, inject, answer, openReset} from './helpers.mjs'
 
 // Hostile and careless input, from the adversarial review. A hostile phone is played by a raw
 // connection to the room (inject in helpers.mjs; it never runs the app). The server carries out
@@ -43,7 +43,7 @@ test('H1 malformed resets and reverts from a hostile phone must not freeze other
   await tapHalf(b.locator('#tap-minus'), 'left', 1)
   await wait(a, 800)
   await expect.soft(card(a, 'Ben').locator('.l'), 'Ann still sees Ben\'s real total').toHaveText('16')
-  await a.locator('#reset-open').click()
+  await openReset(a)
   await a.locator('#reset').click()
   await expect.soft(myLife(b), 'Reset still works').toHaveText('20', {timeout: 5000})
 })

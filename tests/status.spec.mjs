@@ -22,6 +22,18 @@ test('the connection page explains the connection: alone, then with another phon
   await expect(a.locator('#conn-dot')).toHaveClass(/live/)
 })
 
+test('with the other phones asleep or gone the connection page says so, not that nobody is here', async ({browser}) => {
+  const a = await phone(browser, 'Ann')
+  const code = await host(a)
+  const b = await phone(browser, 'Bob')
+  await join(b, code)
+  await expect(card(a, 'Bob')).toBeVisible()
+  await b.close()
+  await openSheet(a)
+  await expect(detail(a)).toHaveText('Everyone else is asleep or gone.')
+  await expect(a.locator('#share-who')).toContainText('Asleep or gone')
+})
+
 test('a change to a sleeping phone is made at once, so the connection page has nothing waiting', async ({browser}) => {
   const a = await phone(browser, 'Ann')
   const code = await host(a)

@@ -1,12 +1,12 @@
 // The home page: name, colour, commanders, and the Join and Create tabs.
 import {renderArtSlots} from './art.js'
-import {$, CODE_CHARS, CODE_LEN, COLORS, cleanText, key, showCode, store} from './env.js'
+import {$, CODE_CHARS, CODE_LEN, COLORS, MORE_COLORS, cleanText, key, showCode, store} from './env.js'
 import {bindSeg} from './input.js'
 import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyColor, setMyCommanders, setMyName, setNewGameLedger, setNewGameLife} from './prefs.js'
 import {me, publish, redraw, startGame} from './sync.js'
 
 // ---------- Lobby ----------
-// The name is typed on the home page, or in Name, colour & art (also during a game): the two boxes stay
+// The name is typed on the home page, or in Name & commander (also during a game): the two boxes stay
 // the same, and in a game the others see it once typing pauses (not a message per letter)
 let nameTimer = null
 export function setName(typed, from) {
@@ -40,20 +40,26 @@ export function setColor(c) {
   if (me) { me.color = myColor; publish() }
 }
 
-// 16 pastels to choose from (the 8 defaults plus 8 more), and "More colours…" for the phone's
-// own colour picker. A custom pick shows as an extra swatch at the end.
-export const SWATCHES = [...COLORS, '#f9b4a0', '#d4ec9a', '#bfe6f5', '#b5bdf7', '#e3b3ef', '#e8d3b0', '#b7f0d8', '#d6d6e0']
+// 16 pastels to choose from (the 8 defaults plus 8 more) in two rows, and "More colours…" for the
+// phone's own colour picker. While a colour of my own is in use the button is ringed and shows it.
+export const SWATCHES = [...COLORS, ...MORE_COLORS]
 export function renderSwatches() {
-  const list = SWATCHES.includes(myColor) ? SWATCHES : [...SWATCHES, myColor]
+  const own = !SWATCHES.includes(myColor)
   const more = document.createElement('button')
-  more.className = 'more-colours'
-  more.textContent = 'More colours…'
+  more.className = 'more-colours' + (own ? ' on' : '')
+  if (own) {
+    const dot = document.createElement('span')
+    dot.className = 'more-dot'
+    dot.style.background = myColor
+    more.append(dot)
+  }
+  more.append('More colours…')
   more.onclick = () => {
     const input = $('colour-input')
     input.value = myColor
     try { input.showPicker() } catch { input.click() }
   }
-  $('swatches').replaceChildren(...list.map(c => {
+  $('swatches').replaceChildren(...SWATCHES.map(c => {
     const b = document.createElement('button')
     b.className = 'swatch' + (c === myColor ? ' on' : '')
     b.style.background = c
@@ -85,8 +91,7 @@ export function bindPartners(el) {
   })
   return paint
 }
-export const partnerPainters = [bindPartners($('partners-lobby')), bindPartners($('partners-menu'))]
-export const paintPartners = () => partnerPainters.forEach(p => p())
+export const paintPartners = bindPartners($('partners-look'))
 paintPartners()
 
 bindSeg($('start-life'), () => newGameLife, v => { setNewGameLife(v); store.set('biorhythm:startLife', v) })
@@ -119,7 +124,7 @@ $('create').onclick = () => startGame(randomCode(), newGameLife, newGameLedger)
 $('join').onclick = () => {
   const code = cleanCode($('code').value)
   if (code.length !== CODE_LEN) { $('code').focus(); return }
-  startGame(code, null)
+  startGame(code, null, false, {rejoin: true}) // (pressing Join is choosing to come back, if removed)
 }
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click() })
 // Opened from a game link without a name yet: show only the Join card, with that game's code,

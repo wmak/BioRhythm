@@ -1,10 +1,21 @@
-# BioRhythm — handoff (2026-12-10)
+# BioRhythm — handoff (2026-12-12)
 
 Read this first if you're a new Claude session picking up this project. It's everything needed to carry on without the earlier conversation.
 
 ## What this is
 
 BioRhythm is a Magic: The Gathering Commander life counter. It's a static site (`index.html`, `app.js` plus the modules in `app/`, `rules.js`, `sentry.js`, `style.css`, `sw.js`). Each phone owns its own life total and syncs through a small sync server: one WebSocket per phone to a Cloudflare Worker with one Durable Object per game (`server/`). Until 2026-12-10 it was peer to peer (Trystero over WebRTC); that's gone, and older sections below describe it. A phone can also be a **table display** that shows every seat. Features include a 1v1 ledger mode, commander damage (taken and dealt, partners), poison, tax, breaks with a call-back, dice and random picks, Log revert and reset-undo, and Scryfall commander art search.
+
+## 2026-12-12 session (branch `claude/focused-clarke-erltj8`)
+
+**Deploy the server first:** protocol 3 (`PROTOCOL` in `server/room-core.js`, `PROTOCOL_VERSION` in `app/serverroom.js`). The app refuses an older server ("serverold"), so the Worker must be live before Pages republishes (the `pre-push` hook does this on pushes to `main` that change `server/`). `MIN_PV` stays 2: older phones keep working.
+
+- **Rejoin after a kick asks first:** a phone removed while asleep that reopens the game gets `kicked {away: true}` and is asked "You were removed from game …" (Join again / Not now). Join, an invite link and the table's join send `hello {rejoin: true}`. pv 2 phones still come back by themselves. A first visit by invite link isn't asked. (Supersedes "Not a ban" in the Kick note below: still not a ban, but no silent return.)
+- **Life changes:** one change may move a counter by the whole life range (`MAX_D` in `server/rules.js`, was 200). A life change can carry `set: N` (a total typed in): the server makes life exactly N, whatever changed it meanwhile; `d` is still sent for the Log (and for an old server, which adds it). Menu → **Set life total** uses it (−999 to 9999). Life itself is −999 to 9999; 999 is only the starting-life limit.
+- **Commander art:** × to clear the search; a **Commanders only** box (on by default, `is:commander`); the sheet lifts the search above the keyboard; tapping the art's right half goes to the next unique artwork, left half back (`artPrints`: one per illustration, high-res and plain printings first).
+- **Name & commander** (was "Your look") holds One / Partners (gone from the Menu and the home page). Colours: two rows of 8, then More colours…; the second row of 8 was replaced with more distinct pastels (`MORE_COLORS`, old picks move to the new one in the same place).
+- **Smaller fixes:** my own life delta no longer lags a tap behind; the connection page says "Everyone else is asleep or gone" when it is; Menu lost its stray "Game" heading; Roll: coin on its own row; times are 24-hour; ↺ is no longer in the phone header (Menu only; the table display keeps it); opponent − and + sit level with the number; totals of 3+ characters are drawn smaller (`setLife`); partner labels use short names (`shortCmd`, checked against all 3,925 Scryfall commanders; " of " is never cut, partners with the same short name show full names) and partner counters are 44 px tall on screens 700 px or taller; the in-app question box has the app's input style, and a box opened right after another is no longer cancelled by the first one's close.
+- **Left on purpose:** no "out" marker on opponents (William doesn't want one). The 1v1 screen, table seats and the Mana & storm life don't shrink long totals yet. Dice-on-icon for rolls: options were shown, William said leave it.
 
 ## Sync server (branch `server-sync`, 2026-12-10): read this first
 

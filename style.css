@@ -55,7 +55,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 
 .field { display: flex; flex-direction: column; gap: 8px; }
 .field > span { color: var(--muted); font-size: 14px; }
-.field input, .code-input {
+.field input, .code-input, .ask input {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -808,10 +808,12 @@ body.poison-on .poison-start { display: none; }
 .me-counters .ctr .ctr-v b { font-size: 26px !important; margin: 0 !important; line-height: 1.05; }
 
 /* ---------- Colour choice: pastel grid + the phone's own picker ---------- */
-.swatches { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 10px; justify-items: center; }
-.swatch { width: 44px !important; height: 44px !important; }
+.swatches { display: grid !important; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.swatch { width: 100% !important; height: auto !important; aspect-ratio: 1; }
 .swatch.on { box-shadow: 0 0 0 3px #000, 0 0 0 5px var(--text); border-color: transparent !important; }
-.more-colours { grid-column: 1 / -1; justify-self: stretch; min-height: 44px; font-size: 15px; background: #000; }
+.more-colours { grid-column: 1 / -1; justify-self: stretch; min-height: 44px; font-size: 15px; background: #000; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.more-colours.on { border-color: var(--text); }
+.more-dot { width: 18px; height: 18px; border-radius: 50%; flex: none; }
 .colour-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
 
 /* ---------- Commander search (Scryfall) ---------- */
@@ -819,6 +821,18 @@ body.poison-on .poison-start { display: none; }
   width: 100%; min-height: 44px; padding: 10px 12px; font-size: 16px;
   background: #000; border: 1px solid var(--line); border-radius: var(--btn-radius, 8px); color: var(--text);
 }
+.art-search-box { position: relative; }
+.art-search-box:has(.art-search-x:not([hidden])) .art-search { padding-right: 44px; }
+.art-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.art-search-x {
+  position: absolute; top: 0; right: 0; width: 44px; height: 100%; min-height: 44px; padding: 0;
+  background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1;
+}
+.art-search-x[hidden] { display: none; }
+#look-sheet.searching { padding-bottom: 100dvh; }
+#look-sheet.searching .art-results { max-height: var(--search-room, none); overflow-y: auto; overscroll-behavior: contain; }
+.art-only { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.art-only input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 .art-results { display: flex; flex-direction: column; gap: 4px; }
 .art-result { text-align: left; min-height: 40px; padding: 8px 12px; font-size: 15px; background: #000; }
 .art-results .hint { margin: 4px 2px; font-size: 13px; }
@@ -834,7 +848,7 @@ body.poison-on .poison-start { display: none; }
   #game .bar .text-btn { padding: 4px 8px; }
 }
 #game .me { container-type: size; }
-#game .me .me-life, #game:has(.me-extra.collapsed) .me .me-life { font-size: min(40cqw, 58cqh); }
+#game .me .me-life, #game:has(.me-extra.collapsed) .me .me-life { font-size: calc(var(--fit, 1) * min(40cqw, 58cqh)); }
 #game .me .me-name { font-size: clamp(13px, 11cqh, 20px); }
 .art-pick.cycle { cursor: pointer; }
 .art-pick.busy { opacity: .5; }
@@ -873,6 +887,9 @@ body.poison-on .poison-start { display: none; }
 /* Compact tiles here, so the open card leaves my life its room on a small phone */
 .dealt .cmd-cell { padding: 4px 4px 5px; gap: 3px; }
 .dealt .me-cmdbox .cmd-cell .cmd-chip, .dealt .cmd-chip { min-height: 36px; }
+/* A partner's counter holds its name over the number: a full tap's height, so the row grows
+   (where the screen has the room: a short phone must still fit everything without scrolling) */
+@media (min-height: 700px) { .dealt .me-cmdbox .cmd-cell.two .cmd-chip, .dealt .cmd-cell.partners .cmd-chip { min-height: 44px; } }
 /* One view at a time; folded, only the header shows */
 .dealt.view-dealt .cmd-taken-slot, .dealt:not(.view-dealt) .dealt-grid { display: none !important; }
 .dealt.collapsed :is(.dealt-grid, .cmd-hint, .cmd-taken-slot) { display: none !important; }
@@ -935,13 +952,16 @@ body.poison-on .poison-start { display: none; }
 /* The hidden native colour picker took a full row's width and pushed the sheet sideways */
 input.colour-input { width: 1px !important; height: 1px !important; min-height: 0; top: 0; left: 0; }
 
-/* Dice: four equal columns that can shrink (a long label no longer pushes d8 off a narrow
+/* Dice: three equal columns that can shrink (a long label no longer pushes d8 off a narrow
    screen); on a short, wide screen (the table phone) one row, so the sheet fits without scrolling */
-.rng-dice { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rng-dice { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* The coin on a row of its own, then the six dice in two rows of three */
+.rng-dice button[data-sides="2"] { grid-column: 1 / -1; flex-direction: row; gap: 10px; }
 .rng-dice button { padding: 0 4px; }
 @media (max-width: 340px) { .rng-dice button { font-size: 17px; } }
 @media (orientation: landscape) and (max-height: 480px) {
   .rng-dice { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .rng-dice button[data-sides="2"] { grid-column: auto; flex-direction: column; gap: 2px; }
   .rng-dice button { min-height: 52px; font-size: 15px; gap: 2px; }
   .rng-dice .dicon { width: 20px; height: 20px; }
   .sheet { gap: 8px; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(12px + var(--sab)); }
@@ -1025,7 +1045,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .me-extra.collapsed .extra-summary { color: inherit; font-size: inherit; font-weight: inherit; }
 .me-extra.collapsed.danger .extra-summary { color: var(--danger); }
 /* Reset (↺) in the header is red, like the other controls that wipe the game */
-#reset-open, #t-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, #000); }
+#t-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, #000); }
 
 /* ---------- No connection (offline, or the sync server can't be reached) ---------- */
 .dot.down { background: var(--danger); box-shadow: none; }
@@ -1070,10 +1090,12 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 }
 .others .other > .n { flex: none; align-self: stretch; text-align: center; font-size: 13px; line-height: 18px; text-shadow: none; }
 .others .other > .card-tile { flex: 1 1 auto; padding: 2px 22px 0; }
-.others .other .card-tile .l { font-size: 38px; }
+.others .other .card-tile .l { font-size: calc(var(--fit, 1) * 38px); }
 .others .other .card-tile .st { align-self: stretch; height: 20px; line-height: 20px; }
 /* The − and + hints belong to the tile, as on a commander damage tile */
-.others .other::before, .others .other::after { top: calc(50% + 11px); bottom: auto; transform: translateY(-50%); z-index: 1; }
+/* Level with the life number: the card's middle, moved down past the name (half of it and its gap)
+   and back up past the status line under the number (half of it) */
+.others .other::before, .others .other::after, .others.compact .other::before, .others.compact .other::after { top: calc(50% + 11px - 10px); bottom: auto; transform: translateY(-50%); z-index: 1; }
 .others .other:has(.other-art)::before, .others .other:has(.other-art)::after { color: rgba(255,255,255,.7); text-shadow: 0 1px 3px #000; }
 .others .other .d { top: 4px; right: 8px; }
 

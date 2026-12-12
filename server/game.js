@@ -40,7 +40,7 @@
 //   old: a line from a phone's copy of the game before it came back. Read only: its counters
 //   aren't known, so nothing can go back to it.
 //   An event is undone (greyed out in the Log) when a later revert went back past it.
-import {applyChange, clamp, countersOf, validChange} from './rules.js'
+import {LIFE_HI, LIFE_LO, MAX_D, applyChange, clamp, countersOf, validChange} from './rules.js'
 
 export const GROUP_MS = 2500 // quick taps on one counter by one person join one Log line
 export const LOG_MAX = 3000 // events kept per game; older ones fold into the floor
@@ -109,7 +109,7 @@ export function cleanCounters(c, start) {
   if (isObj(c.cmd)) for (const [k, v] of Object.entries(c.cmd).slice(0, CMD_MAX)) {
     if (okId(k)) cmd[k] = [0, 1].map(i => num(Array.isArray(v) ? v[i] : 0, 0, 999))
   }
-  return {life: num(c.life, -999, 9999, start), cmd, poison: num(c.poison, 0, 99), tax: [0, 1].map(i => num(Array.isArray(c.tax) ? c.tax[i] : 0, 0, 99))}
+  return {life: num(c.life, LIFE_LO, LIFE_HI, start), cmd, poison: num(c.poison, 0, 99), tax: [0, 1].map(i => num(Array.isArray(c.tax) ? c.tax[i] : 0, 0, 99))}
 }
 // A roll or pick in a Log line from a phone's copy
 function cleanRoll(r) {
@@ -133,7 +133,7 @@ function cleanOldEvent(e, seq) {
   const id = v => okId(v) ? v : ''
   const time = v => num(v, 0, 1e14)
   const ev = {n: e.n, at: time(e.at), k: e.k, who: id(e.who), wn: cleanText(e.wn), by: id(e.by), bn: cleanText(e.bn),
-    d: num(e.d, -9999, 9999), af: num(e.af, -999, 9999), old: 1}
+    d: num(e.d, -MAX_D, MAX_D), af: num(e.af, LIFE_LO, LIFE_HI), old: 1}
   if (Number.isFinite(e.tt)) ev.tt = time(e.tt)
   if (e.k === 'c') Object.assign(ev, {from: id(e.from), fn: cleanText(e.fn), i: e.i === 1 ? 1 : 0})
   if (e.k === 't') ev.i = e.i === 1 ? 1 : 0
@@ -345,7 +345,7 @@ export class Game {
     // say) after its phone was told no; except busy, which only means "send it again later"
     const refuse = why => { if (!TRANSIENT.has(why)) this.remember(uid, op.id); out.acks.push({id: op.id, ok: false, why}) }
     const to = this.player(op.to)
-    const change = {kind: op.kind, d: op.d, ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {})}
+    const change = {kind: op.kind, d: op.d, ...(op.set !== undefined ? {set: op.set} : {}), ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {})}
     if (!to || to.hidden || to.kind === 'table' || !validChange(change)) return refuse('invalid')
     if (op.kind === 'cmd' && !this.mayDealCmd(uid, op.to, op.src)) return refuse('forbidden')
     // One player's commander damage comes from a bounded number of commanders
