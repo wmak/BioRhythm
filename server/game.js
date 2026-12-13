@@ -40,7 +40,7 @@
 //   old: a line from a phone's copy of the game before it came back. Read only: its counters
 //   aren't known, so nothing can go back to it.
 //   An event is undone (greyed out in the Log) when a later revert went back past it.
-import {LIFE_HI, LIFE_LO, MAX_D, ROLL_DICE_MAX, applyChange, clamp, countersOf, validChange} from './rules.js'
+import {LIFE_HI, LIFE_LO, MAX_D, ROLL_DICE_MAX, applyChange, clamp, cleanSpin, countersOf, validChange} from './rules.js'
 
 export const GROUP_MS = 2500 // quick taps on one counter by one person join one Log line
 export const LOG_MAX = 3000 // events kept per game; older ones fold into the floor
@@ -103,6 +103,8 @@ export function cleanProfile(p, kind = 'phone') {
     art: [0, 1].map(i => scryfallArt(art[i])),
   }
 }
+// A table display's seating, clockwise around the table: the ids of the phones and seats at it
+export const cleanOrder = ids => Array.isArray(ids) ? [...new Set(ids.filter(okId))].slice(0, PLAYERS_MAX) : []
 export function cleanCounters(c, start) {
   c = isObj(c) ? c : {}
   const cmd = {}
@@ -119,10 +121,11 @@ function cleanRoll(r) {
     if (!sides) return null
     const face = x => sides === 2 ? (x === 'Heads' ? 'Heads' : 'Tails') : num(x, 1, sides, 1)
     const count = Number.isInteger(r.count) && r.count >= 2 && r.count <= ROLL_DICE_MAX ? r.count : 1
-    if (count === 1) return {kind: 'die', sides, result: face(r.result)}
+    const spin = cleanSpin(r.spin), sp = spin ? {spin} : {}
+    if (count === 1) return {kind: 'die', sides, result: face(r.result), ...sp}
     if (!Array.isArray(r.results) || r.results.length !== count) return null
     const results = r.results.map(face)
-    return {kind: 'die', sides, count, results, result: sides === 2 ? results.filter(x => x === 'Heads').length : results.reduce((a, b) => a + b, 0)}
+    return {kind: 'die', sides, count, results, result: sides === 2 ? results.filter(x => x === 'Heads').length : results.reduce((a, b) => a + b, 0), ...sp}
   }
   if (r.kind === 'pick') {
     return {kind: 'pick', mode: r.mode === 'opp' ? 'opp' : 'any', id: okId(r.id) ? r.id : '', name: cleanText(r.name),
@@ -321,6 +324,12 @@ export class Game {
         case 'roll': res = this.roll(uid, msg, now, out); break
         case 'pick': res = this.pick(uid, msg, now, out); break
         case 'seat': res = this.seat(uid, msg, now, out); break
+        // A table's seating, clockwise: phones put their opponents in this order (only a table has one)
+        // (only players in the game: phones, and its own seats, not another table's)
+        case 'order': res = me.kind === 'table' ? (me.order = cleanOrder(msg.ids).filter(id => {
+          const q = this.player(id)
+          return q && q.kind !== 'table' && (q.kind !== 'seat' || q.table === uid)
+        }), out.players.add(uid), true) : 'invalid'; break
         case 'kick': res = this.kick(uid, msg.to, now, out); break
         // (with the leaver's changes still on their way, carried out first: leaving forgets them on their phone)
         case 'leave': for (const op of (Array.isArray(msg.ops) ? msg.ops : []).slice(0, 50)) this.op(uid, op, now, out); res = this.leave(uid, out); break
@@ -513,6 +522,9 @@ export class Game {
     this.s.log = [{n, at: now, k: 'r', by: uid, bn: this.player(uid)?.name ?? '', d: 0, af: start}]
     this.s.floor = null
     out.log.push(this.log[0]); out.game = true; out.reset = true
+    // A new game: who goes first, picked straight away (two players or more). Every phone shows it
+    // as a pick, and marks them until the next thing that happens in the game (app/dice.js)
+    this.pickAny(uid, now, out)
     return true
   }
   revert(uid, to, now, out) {
@@ -594,13 +606,23 @@ export class Game {
     const results = Array.from({length: count}, one)
     const roll = count === 1 ? {kind: 'die', sides, result: results[0]}
       : {kind: 'die', sides, count, results, result: sides === 2 ? results.filter(x => x === 'Heads').length : results.reduce((a, b) => a + b, 0)}
+    // A shorter spin (rolls in a row from the Menu's sheet), so every phone spins as long as the roller's
+    const spin = cleanSpin(msg.spin)
+    if (spin) roll.spin = spin
     this.logRoll(uid, roll, now, out)
     return true
+  }
+  // Who goes first after a reset: anyone playing, when there's more than one
+  pickAny(uid, now, out) {
+    if (this.pickable(null).length >= 2) this.pick(uid, {mode: 'any'}, now, out)
+  }
+  pickable(asker) {
+    return Object.entries(this.players).filter(([id, p]) => !p.hidden && p.kind !== 'table' && id !== asker).map(([id]) => id)
   }
   pick(uid, msg, now, out) {
     const mode = msg.mode === 'opp' ? 'opp' : 'any'
     const asker = mode === 'opp' ? (this.player(msg.asker) ? msg.asker : uid) : null
-    const ids = Object.entries(this.players).filter(([id, p]) => !p.hidden && p.kind !== 'table' && id !== asker).map(([id]) => id)
+    const ids = this.pickable(asker)
     if (!ids.length) return 'invalid'
     const id = ids[rand(ids.length)]
     // Before anyone's life has changed, a random player is who goes first
@@ -693,7 +715,7 @@ export class Game {
       if (kind === 'seat' && !owners.has(p.table)) continue
       game.players[id] = {kind, ...(kind === 'seat' ? {table: p.table} : {}), ...cleanProfile(p, kind), ...cleanCounters(p, start),
         brk: Number.isFinite(p.brk) ? p.brk : null, brkCalled: cleanText(p.brkCalled) || null, hidden: false,
-        ...(kind === 'table' ? {nextSeat: 100} : {})}
+        ...(kind === 'table' ? {nextSeat: 100, ...(Array.isArray(p.order) ? {order: cleanOrder(p.order)} : {})} : {})}
     }
     for (const [id, p] of Object.entries(isObj(keep) ? keep : {})) {
       // (in this game from its first line: their joined is the replaced game's numbering)

@@ -1,10 +1,10 @@
 // The player's screen: my life, the other players' cards, 1v1, counters, commander damage, breaks.
 import {renderArtStrip} from './art.js'
-import {applyFirstMarks, firstMark} from './dice.js'
+import {applyFirstMarks} from './dice.js'
 import {$, CMD_LETHAL, POISON_LETHAL, VAPID_PUBLIC, artBg, store} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {openRevert, renderLastLog, rollText, tapRows} from './log.js'
-import {allPlayers, allTableSeats, artOf, cmdArt, cmdLabel, currentEpoch, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
+import {allPlayers, allTableSeats, aroundTable, artOf, cmdArt, cmdLabel, currentEpoch, goneSources, onlineIds, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
 import {myArt} from './prefs.js'
 import * as St from './store.js'
 import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, sendPush, setBreakOn} from './sync.js'
@@ -39,6 +39,8 @@ export function renderMe() {
   const d = $('me-delta')
   d.textContent = deltaSum ? (deltaSum > 0 ? '+' : '−') + Math.abs(deltaSum) : ''
   d.className = 'me-delta ' + (deltaSum > 0 ? 'pos' : 'neg')
+  // (level with the number, wherever the panel's layout has put it)
+  if (deltaSum) { const l = $('me-life'); $('me').style.setProperty('--life-mid', `${l.offsetTop + l.offsetHeight / 2}px`) }
   renderBreak()
   renderDuel()
 }
@@ -345,30 +347,44 @@ bindHold($('others'), e => {
   }
 })
 
+// For 4 or more opponent cards: how many of 6 columns each card takes, rows of 3 (2 each) first
+// and then rows of 2 (3 each); null for 3 or fewer (one row, a column each)
+export function rowSpans(n) {
+  if (n <= 3) return null
+  const rows = Math.ceil(n / 3), threes = n - 2 * rows
+  return Array.from({length: n}, (_, k) => k < threes * 3 ? 2 : 3)
+}
+
 export function renderOthers() {
   if (!room) return
   renderDuel()
-  const all = allPlayers()
-  const online = onlineUsers()
-  const ids = Object.keys(all).filter(id => id !== selfUserId && all[id])
+  // The other phones, then a table display's seats (people without a phone): a seat is there while
+  // its table is, and its changes go through the table like any change to another player
+  const all = duelOpps()
+  const users = onlineUsers(), tables = onlineIds()
+  const online = {has: id => all[id]?.kind === 'seat' ? tables.has(all[id].table) : users.has(id)}
+  // (clockwise round the table from me, when I'm at one)
+  const ids = aroundTable(Object.keys(all).filter(id => id !== selfUserId && all[id]))
   const box = $('others')
   showStatus()
-  // Lay out up to 3 opponents (a 4-player table) in one row; more wrap into rows of 3
-  box.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
+  // Up to 3 opponents (a 4-player table) in one row. More are shared out over rows of 2 or 3, the
+  // fuller rows first, so no card is left on a row of its own (4: 2+2, 5: 3+2, 7: 3+2+2): a grid
+  // of 6 columns, each card 3 wide in a row of 2 and 2 wide in a row of 3
+  const spans = rowSpans(ids.length)
+  box.style.setProperty('--cols', spans ? 6 : Math.max(1, ids.length))
   box.classList.toggle('compact', ids.length >= 3)
   if (!ids.length) {
     const msg = document.createElement('div')
     msg.className = 'empty'
-    const atTable = onlineTables() ? allTableSeats().map(t => t.name) : []
     msg.textContent = networkDown() ? "Can't reach the network. Check Wi-Fi or mobile data: your changes are kept here and sent when you're back."
-      : atTable.length ? `Everyone else is on the table display (${atTable.join(', ')}). Tap the code above to invite more phones.`
       : 'Waiting for other players… tap the code above to invite them.'
     box.replaceChildren(msg)
     return
   }
-  box.replaceChildren(...ids.map(id => {
+  box.replaceChildren(...ids.map((id, k) => {
     const p = all[id]
     const el = document.createElement('div')
+    if (spans) el.style.gridColumn = `span ${spans[k]}`
     el.className = 'other' + (online.has(id) ? '' : ' offline') + (p.life <= 0 || p.poison >= POISON_LETHAL || (!me.ledger && Object.values(p.cmd || {}).flat().some(v => v >= CMD_LETHAL)) ? ' dead' : '')
     el.style.setProperty('--c', p.color)
     el.dataset.id = id
@@ -414,7 +430,7 @@ export function renderOthers() {
     }
     return el
   }))
-  if (firstMark) applyFirstMarks()
+  applyFirstMarks()
   updatePoisonFlag()
   renderDealt()
   renderLastLog()
@@ -438,7 +454,7 @@ export function renderDealt() {
   const box = $('dealt')
   if (!me) { box.hidden = true; return }
   const all = allPlayers()
-  const ids = Object.keys(all)
+  const ids = aroundTable(Object.keys(all))
   box.hidden = !!me.ledger || (!ids.length && $('me-cmdbox').hidden) || $('game').classList.contains('duel-on')
   if (box.hidden) return
   box.classList.toggle('collapsed', !dealtOpen)
@@ -450,7 +466,8 @@ export function renderDealt() {
   }
   // Close to lethal while folded away: the card's title stands out
   box.classList.toggle('danger', worstCmd() >= CMD_LETHAL - 6)
-  $('cmd-hint').textContent = !ids.length && cmdView === 'dealt' ? 'Nobody else is in the game yet.' : CMD_HINT[cmdView]
+  $('cmd-hint').textContent = !ids.length && cmdView === 'dealt' ? 'Nobody else is in the game yet.'
+    : cmdView === 'taken' && mineVisible() ? 'From any commander (also off your life)' : CMD_HINT[cmdView]
   if (!dealtOpen || cmdView !== 'dealt') return
   const mine = me.commanders === 2 ? 2 : 1
   const dealt = id => {
@@ -459,11 +476,13 @@ export function renderDealt() {
     return vals
   }
   const grid = $('dealt-grid')
-  grid.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
-  grid.replaceChildren(...ids.map(id => {
+  const spans = rowSpans(ids.length)
+  grid.style.setProperty('--cols', spans ? 6 : Math.max(1, ids.length))
+  grid.replaceChildren(...ids.map((id, k) => {
     const p = all[id]
     const vals = dealt(id)
     const cell = document.createElement('div')
+    if (spans) cell.style.gridColumn = `span ${spans[k]}`
     cell.className = 'cmd-cell' + (mine === 2 ? ' partners' : '')
     cell.style.setProperty('--c', p.color)
     const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = p.name
@@ -548,27 +567,53 @@ function showStatus() {
 }
 
 // ---------- Commander damage ----------
-// Box under my life: one chip per opponent showing damage their commander(s) dealt me
+// Box under my life: one chip per opponent showing damage their commander(s) dealt me.
+// Damage from my own commander (an opponent took it and hit me with it: it still counts towards
+// 21) is rare, so it takes little room until wanted: a one-line link under the tiles adds a "Mine"
+// tile, which then stays while it's above 0 (or, at 0, for the rest of that game: another game, or
+// a reset, starts without it).
+let mineShown = null // the game it was added in
+const gameKey = () => `${St.S.code}:${St.S.game?.id ?? ''}`
+const mineVisible = () => mineShown === gameKey() || (me?.cmd?.[selfUserId] ?? []).some(v => v > 0)
+function mineLink() {
+  const add = document.createElement('button')
+  add.type = 'button'
+  add.className = 'cmd-mine-add'
+  add.textContent = '+ from my own commander'
+  add.onclick = () => { mineShown = gameKey(); renderCmdBox() }
+  return add
+}
 export function renderCmdBox() {
   const box = $('me-cmdbox')
   const all = {...allPlayers()}
   // The table's own seats (players without a phone) can deal commander damage too
   for (const t of allTableSeats()) if (!all[t.id]) all[t.id] = {name: t.name, color: t.color, commanders: 1, cmdNames: []}
-  const ids = Object.keys(all).filter(id => id !== selfUserId && all[id])
+  const ids = aroundTable(Object.keys(all).filter(id => id !== selfUserId && all[id]))
   box.hidden = !ids.length
   renderDealt() // the card it sits in shows when there's anyone to take damage from, and warns near lethal
   if (!ids.length) return
   const title = document.createElement('div')
   title.className = 'cmdbox-title'
   title.textContent = 'Commander damage'
-  // One cell per opponent, in the same columns and order as their cards above. A partner
-  // opponent's cell has a row per commander. Each row: tap left −1, right +1, hold ±5.
-  box.style.setProperty('--cols', Math.max(1, Math.min(ids.length, 3)))
-  box.replaceChildren(title, ...ids.map(id => {
+  const mine = mineVisible()
+  if (mine) all[selfUserId] = {name: 'Mine', color: me.color, commanders: me.commanders, cmdNames: me.cmdNames}
+  // Then anyone removed whose damage still counts towards 21 (greyed, named as the Log had them)
+  const gone = goneSources(me, new Set([selfUserId, ...ids]))
+  for (const [id, r] of gone) all[id] = r
+  const shown = [...ids, ...(mine ? [selfUserId] : []), ...gone.map(([id]) => id)]
+  // One cell per opponent, in the order of their cards above, and with four or more opponents in
+  // the same columns too. A partner opponent's cell has a row per commander. Each row: tap left −1,
+  // right +1, hold ±5. Mine (and a removed player's) is one more column on the row, so three
+  // opponents don't wrap onto two rows, though the tiles are then narrower than the cards; with
+  // four or more opponents, in rows lined up with their cards, a row of its own under them.
+  const spans = rowSpans(ids.length)
+  box.style.setProperty('--cols', spans ? 6 : Math.max(1, shown.length))
+  box.replaceChildren(title, ...shown.map((id, k) => {
     const p = all[id]
     const count = p.commanders === 2 ? 2 : 1
     const cell = document.createElement('div')
-    cell.className = 'cmd-cell' + (count === 2 ? ' two' : '')
+    if (spans) cell.style.gridColumn = k >= ids.length ? '1 / -1' : `span ${spans[k]}`
+    cell.className = 'cmd-cell' + (count === 2 ? ' two' : '') + (id === selfUserId ? ' mine' : '') + (p.gone ? ' gone' : '')
     cell.style.setProperty('--c', p.color)
     const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = p.name
     cell.append(nm)
@@ -579,7 +624,7 @@ export function renderCmdBox() {
       chip.dataset.id = id
       chip.dataset.i = i
       chip.setAttribute('role', 'group')
-      chip.setAttribute('aria-label', `Commander damage from ${p.name}${count === 2 ? (i ? ' B' : ' A') : ''}: ${v}`)
+      chip.setAttribute('aria-label', `Commander damage from ${id === selfUserId ? 'my own commander' : p.name}${count === 2 ? (i ? ' B' : ' A') : ''}: ${v}`)
       const lo = document.createElement('span'); lo.className = 'cmd-chip-h minus'; lo.textContent = '−'
       const val = document.createElement('span'); val.className = 'cmd-chip-val'
       const lbl = count === 2 ? cmdLabel(p.cmdNames, i, count) : ''
@@ -591,7 +636,7 @@ export function renderCmdBox() {
       cell.append(chip)
     }
     return cell
-  }))
+  }), ...(mine ? [] : [mineLink()]))
 }
 bindHold($('me-cmdbox'), e => {
   const chip = e.target.closest('.cmd-chip[data-id]')

@@ -91,7 +91,9 @@ test('Roll pressed three times offline rolls once; one never sent for a minute i
   await wait(a, 3000)
   await a.locator('#rng-open').click()
   await a.locator('#rng-dice [data-sides="20"]').click()
-  await wait(a, 65000)
+  // A minute goes by on Ann's phone: its clock moved on past it (as after the phone slept)
+  // rather than waited out
+  await a.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 65000 })
   await awake(a)
   await wait(a, 4000)
   expect(await logOf(b, 'x')).toHaveLength(1)
@@ -121,11 +123,29 @@ test('a revert by someone else doesn\'t show on my panel as a change', async ({b
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)
   await join(b, code)
+  // Ann's phone at real speed: a change shows for 1.6 s (at test speed, too briefly to check where)
+  await a.goto(`/?testroom&speed=1#${code}`)
   await expect(card(b, 'Ann')).toBeVisible()
+  await expect(card(a, 'Ben')).toBeVisible()
   await tapHalf(card(b, 'Ann'), 'left', 3)
   await expect(myLife(a)).toHaveText('17')
   await expect(a.locator('#me-delta')).toHaveText('−3')
-  await wait(a, 3000) // the change shown fades
+  // On the − side of my life total, level with it, in place of the faint −
+  const where = () => a.evaluate(() => {
+    const r = el => document.querySelector(el).getBoundingClientRect()
+    const d = r('#me-delta'), l = r('#me-life'), mid = x => x.top + x.height / 2
+    const sign = document.querySelector('#me-delta').classList.contains('neg') ? '#tap-minus' : '#tap-plus'
+    return {side: d.right <= l.left ? 'left' : d.left >= l.right ? 'right' : 'over', level: Math.abs(mid(d) - mid(l)) < 4,
+      hint: getComputedStyle(document.querySelector(`${sign} > span`)).visibility}
+  })
+  expect(await where()).toEqual({side: 'left', level: true, hint: 'hidden'})
+  await expect(a.locator('#me-delta')).toBeEmpty({timeout: 4000}) // the change shown fades
+  // A gain: on the + side
+  await tapHalf(card(b, 'Ann'), 'right', 2)
+  await expect(a.locator('#me-delta')).toHaveText('+2')
+  expect(await where()).toEqual({side: 'right', level: true, hint: 'hidden'})
+  await expect(a.locator('#me-delta')).toBeEmpty({timeout: 4000})
+  await expect(myLife(a)).toHaveText('19')
   await a.evaluate(() => {
     window.__deltas = []
     new MutationObserver(() => window.__deltas.push(document.querySelector('#me-delta').textContent)).observe(document.querySelector('#me-delta'), {childList: true, characterData: true, subtree: true, attributes: true})
@@ -133,7 +153,7 @@ test('a revert by someone else doesn\'t show on my panel as a change', async ({b
   const start = (await logOf(b, 'r'))[0].n
   await b.evaluate(async n => (await import('/app/sync.js')).revertTo(n), start)
   await expect(myLife(a)).toHaveText('20')
-  await wait(a, 1000)
+  await a.waitForTimeout(1000) // (Ann's phone runs at real speed)
   expect((await a.evaluate(() => window.__deltas)).filter(t => /\d/.test(t))).toEqual([])
 })
 

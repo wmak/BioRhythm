@@ -15,7 +15,7 @@ test("games not opened for a week are forgotten; recent ones and older saves are
     set('biorhythm:rooms', {OLDA: Date.now() - 8 * DAY, NEWB: Date.now() - DAY}) // LEGC: saved before games were tracked
   }, DAY)
   await a.reload()
-  await expect(a.locator('#join')).toBeVisible()
+  await expect(a.locator('#code')).toBeVisible()
   const keys = await a.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('biorhythm:')).sort())
   expect(keys.filter(k => k.endsWith(':OLDA'))).toEqual([])
   expect(keys.filter(k => k.endsWith(':NEWB'))).toHaveLength(3)
@@ -98,7 +98,7 @@ test('the home page says so when an ad blocker stops crash reports', async ({bro
   // Where Sentry is off (local copies, the demo, tests) there's nothing to block and no note
   const b = await phone(browser, 'Ben')
   await b.goto('/')
-  await expect(b.locator('#join')).toBeVisible()
+  await expect(b.locator('#code')).toBeVisible()
   await expect(b.locator('#obs-note')).toBeHidden()
 })
 

@@ -23,6 +23,33 @@ export const isTable = id => St.S.players[id]?.kind === 'table'
 // A table display's own seats (players without a phone): every table's, or one table's
 export const allTableSeats = () => Object.entries(St.players()).filter(([, p]) => p.kind === 'seat').map(([id, p]) => ({...p, id}))
 export const tableSeatsOf = id => allTableSeats().filter(s => s.table === id)
+// Opponents in seating order: clockwise around the table from the one after me, as the table I'm
+// at has told the server (its order, kept in the game, so every phone goes by the same one).
+// Anyone not at that table, or with no table at all, keeps the order they came in, after them.
+// (two tables in one game that both list me: a connected one first, the one in front of us)
+export function aroundTable(ids) {
+  const me = St.S.self ?? selfUserId
+  const tables = Object.entries(St.S.players).filter(([, p]) => p?.kind === 'table' && Array.isArray(p.order) && p.order.includes(me))
+  const online = onlineIds()
+  const at = (tables.find(([id]) => online.has(id)) ?? tables[0])?.[1]
+  if (!at) return ids
+  const k = at.order.indexOf(me)
+  const rank = new Map([...at.order.slice(k + 1), ...at.order.slice(0, k)].map((id, i) => [id, i]))
+  return [...ids].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
+}
+// Everyone this page has seen in the game, by id: a removed player's name, for their damage
+const seenNames = new Map()
+St.onChange(() => { for (const [id, p] of Object.entries(St.S.players)) if (p?.name) seenNames.set(id, p.name) })
+// Commander damage p has taken from players no longer in the game (removed: their damage stays,
+// and still counts towards 21), as [id, record] for a tile or row of their own: named as this page
+// last saw them (or, after a reload, as the Log names them), greyed. known: who's shown already.
+// (anyone still in the game isn't removed, even if not shown: another table's seat, say)
+export const inGame = id => { const q = St.S.players[id]; return !!q && !q.hidden }
+export function goneSources(p, known) {
+  const name = id => seenNames.get(id) || St.S.log.findLast(e => e.by === id && e.bn)?.bn || St.S.log.findLast(e => e.who === id && e.wn)?.wn || 'Someone'
+  return Object.entries(p?.cmd ?? {}).filter(([id, v]) => !known.has(id) && !inGame(id) && (v ?? []).some(x => x > 0))
+    .map(([id, v]) => [id, {name: `${name(id)} · removed`, color: '#8a8a8a', commanders: v?.[1] > 0 ? 2 : 1, cmdNames: [], gone: true}])
+}
 export const currentEpoch = () => St.S.game?.id ?? 0
 // Connected right now: phones (players) and table displays
 export const onlineIds = () => new Set(Object.keys(room?.getPeers() ?? {}))

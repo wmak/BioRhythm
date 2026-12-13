@@ -121,6 +121,91 @@ test('commander damage taken and dealt, partners, lethal at 21', async ({browser
   await expect(b.locator('#me')).toHaveClass(/dead/)
 })
 
+test('commander damage from my own commander: a small link adds a Mine tile, which counts and stays', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a, {life: 40})
+  await join(b, code)
+  await showCmd(a)
+  const box = a.locator('#me-cmdbox')
+  await expect(box.locator('.cmd-cell')).toHaveCount(1) // only Ben's until it's wanted
+  // A link under the tiles, on the right: one short line, below them, not over them
+  const add = box.locator('.cmd-mine-add')
+  await expect(add).toBeVisible()
+  const r = await add.boundingBox(), tile = await box.locator('.cmd-cell').first().boundingBox()
+  expect(r.height).toBeLessThanOrEqual(16)
+  expect(r.y).toBeGreaterThanOrEqual(tile.y + tile.height)
+  expect(r.x + r.width).toBeGreaterThan(tile.x + tile.width - 4) // (Ben's tile spans the row)
+  // Not on Dealt
+  await showCmd(a, 'dealt')
+  await expect(add).toBeHidden()
+  await showCmd(a)
+  await add.click()
+  await expect(add).toHaveCount(0)
+  const mine = box.locator('.cmd-cell.mine')
+  await expect(mine.locator('.cmd-cell-name')).toHaveText('Mine')
+  await expect(a.locator('#cmd-hint')).toContainText('From any commander') // (no longer only "their commanders")
+  await expect(box.locator('.cmd-cell')).toHaveCount(2)
+  // Back to 0 with nothing taken, the tile stays until the page is reloaded
+  await a.reload()
+  await showCmd(a)
+  await expect(box.locator('.cmd-cell.mine')).toHaveCount(0)
+  await add.click()
+  // 21 from my own commander (an opponent took it): off my life, and lethal
+  await hold(a, mine.locator('.cmd-chip'), 'right', 400 + 350 * 4 - 100)
+  await tapHalf(mine.locator('.cmd-chip'), 'right', 1)
+  await expect(myLife(a)).toHaveText('19', {timeout: 10000})
+  await expect(mine.locator('.cmd-chip')).toHaveClass(/lethal/)
+  await expect(a.locator('#me')).toHaveClass(/dead/)
+  // Ben sees it on Ann's card, and Ann keeps the tile after a reload now it's above 0
+  await expect(card(b, 'Ann').locator('.l')).toHaveText('19')
+  await a.reload()
+  await showCmd(a)
+  await expect(box.locator('.cmd-cell.mine .cmd-chip-val')).toHaveText('21')
+  await expect(add).toHaveCount(0)
+})
+
+test("the Mine tile, added at 0, is for that game only: a reset starts without it", async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  await join(b, code)
+  await showCmd(a)
+  const box = a.locator('#me-cmdbox')
+  await box.locator('.cmd-mine-add').click()
+  await expect(box.locator('.cmd-cell.mine')).toHaveCount(1)
+  await openReset(a)
+  await a.locator('#reset').click()
+  await expect(box.locator('.cmd-cell.mine')).toHaveCount(0, {timeout: 8000})
+  await expect(box.locator('.cmd-mine-add')).toBeVisible()
+})
+
+test('with four or more opponents the Mine tile takes a row of its own: theirs stay under their cards', async ({browser}) => {
+  const a = await phone(browser, 'Ann', {width: 412, height: 915})
+  const code = await host(a)
+  for (const n of ['Ben', 'Cat', 'Dan', 'Eve']) await join(await phone(browser, n), code)
+  await expect(a.locator('#others .other')).toHaveCount(4, {timeout: 8000})
+  await showCmd(a)
+  const box = a.locator('#me-cmdbox')
+  // Each opponent's tile under that opponent's card, before and after Mine is added
+  const lined = () => a.evaluate(() => {
+    const mid = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2 }
+    const cards = [...document.querySelectorAll('#others .other')], cells = [...document.querySelectorAll('#me-cmdbox .cmd-cell:not(.mine)')]
+    const tops = new Set(cells.map(c => Math.round(c.getBoundingClientRect().top)))
+    const cardTops = new Set(cards.map(c => Math.round(c.getBoundingClientRect().top)))
+    return cells.length === cards.length && tops.size === cardTops.size &&
+      cells.every((c, k) => Math.abs(mid(c) - mid(cards[k])) < 8)
+  })
+  await expect.poll(lined).toBe(true)
+  await box.locator('.cmd-mine-add').click()
+  await expect(box.locator('.cmd-cell.mine')).toHaveCount(1)
+  await expect.poll(lined).toBe(true)
+  // Mine is under all of theirs
+  const rows = await box.evaluate(b => {
+    const top = el => el.getBoundingClientRect().top
+    return {mine: top(b.querySelector('.cmd-cell.mine')), theirs: Math.max(...[...b.querySelectorAll('.cmd-cell:not(.mine)')].map(top))}
+  })
+  expect(rows.mine).toBeGreaterThan(rows.theirs)
+})
+
 test('poison hidden until used, lethal at 10; tax moves by 2', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a)

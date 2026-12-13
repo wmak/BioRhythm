@@ -29,7 +29,7 @@
 //          back from seed (this phone's copy) if it has expired.
 //          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
 //   ops {ops: [{id, to, kind, d, set?, src?, i?, base, tt}]} changes to anyone's counters
-//   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides, count?} · pick {mode, asker?}
+//   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides, count?, spin?} · pick {mode, asker?} · order {ids} (a table's seating, clockwise)
 //   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
 //   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
 //   connection of its own. The player (with a table's seats) leaves as with leave; the answer is
@@ -237,7 +237,8 @@ export class RoomCore {
   // A write failed: try again later, waiting longer each time
   failed(err) {
     this.failures++
-    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1))
+    // (scaled with the save interval, as the rows are: the same in a real room, shorter in tests)
+    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1)) * this.saveMs / SAVE_MS
     console.warn(`room ${this.code ?? ''}: save failed (${err?.message}), trying again in ${wait / 1000} s`)
     this.retryAt = this.now() + wait
     this.saveIn(wait)

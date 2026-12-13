@@ -69,7 +69,7 @@ export async function join(page, code, {lat = 0} = {}) {
 
 export async function table(page, code) {
   await page.goto('/?testroom')
-  // "Join as table display" first: the code, once typed, joins as the table
+  // The Player | Table display toggle on Table display first: the code, once typed, joins as the table
   await page.locator('#join-table').click()
   await page.locator('#code').fill(code)
   await expect(page.locator('#table')).toBeVisible()

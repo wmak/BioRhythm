@@ -63,13 +63,19 @@ test('commander damage dealt to a laggy opponent shows at once and lands once', 
   await wait(a, 3000)
   await showCmd(a, 'dealt')
   const chip = a.locator('#dealt-grid .cmd-chip').first()
+  // (the status dot's classes from here on: the lag is scaled to test speed, so its spinner may
+  // already have stopped by the time the checks below get to it on a busy machine)
+  await a.evaluate(() => {
+    const dot = document.getElementById('status-dot'); window.__dot = [dot.className]
+    new MutationObserver(() => window.__dot.push(dot.className)).observe(dot, {attributes: true, attributeFilter: ['class']})
+  })
   await tapHalf(chip, 'right', 2)
   // Before Ben's phone has even heard of it: Ann sees the damage and the life it costs
   await expect(chip.locator('.cmd-chip-val')).toHaveText('2', {timeout: 500})
   await expect(card(a, 'Ben').locator('.l')).toHaveText('18', {timeout: 500})
   // One spinner round the status dot for the whole app, not a note on Ben's card, and no text
   // in the header (it would shift the buttons)
-  await expect(a.locator('#status-dot')).toHaveClass(/sending/)
+  await expect.poll(() => a.evaluate(() => window.__dot.some(c => /\bsending\b/.test(c)))).toBe(true)
   await expect(a.locator('#game .bar')).not.toContainText(/sending|catching|waiting|connection/i)
   await expect(card(a, 'Ben').locator('.st')).not.toContainText(/sending/i)
   // Then it lands on Ben's phone, once, and Ann's view never jumps
@@ -90,12 +96,12 @@ test('poison set from the table on a sleeping player shows at once, everywhere, 
   await expect(annSeat).toBeVisible()
   await a.evaluate(() => { window.__offline = true })
   await wait(t, 3000)
-  await annSeat.locator('.seat-more').click()
+  await annSeat.locator('.cmd-map-slot').click()
   await t.locator('#seat-poison-start').click()
   await expect(t.locator('#seat-poison-v')).toHaveText('1', {timeout: 500})
   await t.locator('#seat-panel-close').click()
   // The server has it already: nothing is held back for Ann's phone
-  await expect(annSeat.locator('.seat-badge', {hasText: '☠'})).toHaveText('☠1')
+  await expect(annSeat.locator('.cmd-poison')).toHaveText('☠1') // (beside the seat's commander damage map)
   await expect(annSeat).not.toContainText(/queued/)
   await a.evaluate(() => { window.__offline = false })
   await expect(a.locator('#poison-v')).toHaveText('1', {timeout: 10000})

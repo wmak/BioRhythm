@@ -2,7 +2,7 @@
 // The server rolls and picks (server/game.js), so everyone sees the same result; each phone shows
 // a roll or pick it hasn't shown yet, if it's recent.
 import {$, cleanColor, ms, store} from './env.js'
-import {ROLL_DICE_MAX} from '../server/rules.js'
+import {ROLL_DICE_MAX, SPIN_MIN_MS, SPIN_MS} from '../server/rules.js'
 import {allPlayers, allTableSeats} from './peers.js'
 import * as St from './store.js'
 import {me, roomCode, selfUserId} from './sync.js'
@@ -36,8 +36,9 @@ $('rng-sheet').addEventListener('close', () => {
   box.hidden = true
   rollHome.parent.insertBefore(box, rollHome.next)
 })
-// How long a die spins: shorter for each roll made while the sheet stays open
-const spinMs = () => rngStay ? Math.max(150, Math.round(650 * .7 ** Math.max(0, rngRolls - 1))) : 650
+// How long a die spins: shorter for each roll made while the sheet stays open. It goes with the
+// roll, so every phone spins as long as the one that rolled.
+const spinMs = () => rngStay ? Math.max(SPIN_MIN_MS, Math.round(SPIN_MS * .7 ** Math.max(0, rngRolls - 1))) : SPIN_MS
 // How many dice (or coins) a roll is: chosen in the sheet, kept while the app is open
 let rngCount = 1
 const rollName = (sides, count = 1) => sides === 2 ? (count > 1 ? `${count} coins` : 'Coin') : `${count > 1 ? count : ''}d${sides}`
@@ -51,9 +52,10 @@ $('rng-count-minus').onclick = () => { rngCount = Math.max(1, rngCount - 1); pai
 $('rng-count-plus').onclick = () => { rngCount = Math.min(ROLL_DICE_MAX, rngCount + 1); paintCount() }
 paintCount()
 export function rollDie(sides) {
-  St.control({type: 'roll', sides, ...(rngCount > 1 ? {count: rngCount} : {})})
   if (rngStay) rngRolls++
-  else $('rng-sheet').close()
+  const spin = spinMs()
+  St.control({type: 'roll', sides, ...(rngCount > 1 ? {count: rngCount} : {}), ...(spin < SPIN_MS ? {spin} : {})})
+  if (!rngStay) $('rng-sheet').close()
   showWait()
 }
 // Everyone at the table, including me and the table's own seats (players without a phone)
@@ -122,12 +124,18 @@ export function openWho() {
 }
 $('rng-who-go').onclick = () => { if (rngAsker) pickPlayer('opp', rngAsker) }
 
-// The newest roll or pick, once per phone (per game code, so a refresh doesn't replay it)
+// The newest roll or pick, once per phone (per game code, so a refresh doesn't replay it). Kept
+// with the game it's in (its id, new at every reset): a game made again under the same code (the
+// local server restarted, or a code used again a day later) numbers from the start again, and a
+// number alone would take its rolls and picks for ones already shown.
 const seenKey = () => `biorhythm:shown:${roomCode}`
 export function showNews() {
-  const n = St.S.game?.roll
-  if (!Number.isInteger(n) || !roomCode || n <= store.get(seenKey(), 0)) return
-  store.set(seenKey(), n)
+  const n = St.S.game?.roll, game = St.S.game?.id ?? null
+  if (!Number.isInteger(n) || !roomCode) return
+  const seen = store.get(seenKey(), null)
+  // (a plain number: kept before the game was; its game isn't known, so it's taken as another)
+  if (seen?.game === game && n <= seen.n) return
+  store.set(seenKey(), {game, n})
   const e = St.S.log.find(x => x.n === n && !x.p)
   if (!e?.roll) return
   const age = St.serverNow() - e.at
@@ -139,7 +147,8 @@ export function showNews() {
   if (r.kind === 'pick') {
     showFirst({id: r.id, ids: Array.isArray(r.ids) ? r.ids : [], label: r.label, mode: r.mode, asker: name(r.asker) || r.an,
       name: name(r.id) || r.name, color: cleanColor(St.S.players[r.id]?.color), by, at})
-  } else showRoll({sides: r.sides, count: r.count ?? 1, results: r.results, result: r.result, by, seed: `${St.S.game?.run ?? ''}:${n}`})
+  } else showRoll({sides: r.sides, count: r.count ?? 1, results: r.results, result: r.result, by, seed: `${St.S.game?.run ?? ''}:${n}`,
+    spin: r.spin ?? SPIN_MS, at})
 }
 // The big result, smaller the longer it is (a coin's "Heads", a player's name) so it fits across
 function setRollV(text) {
@@ -195,7 +204,9 @@ export function showRoll(roll) {
     }
     box.classList.add('done')
     navigator.vibrate?.(30)
-  }, ms(spinMs()))
+    // Every phone stops at the same moment: the roll's spin after the server rolled it (at, by this
+    // phone's clock), so a phone that heard of it later spins for less, not later
+  }, Math.max(0, ms(roll.spin ?? SPIN_MS) - Math.max(0, Date.now() - (roll.at ?? Date.now()))))
   // In the sheet it stays until the next roll; over the screen it goes by itself
   if (!box.classList.contains('inline')) showRoll.timer = setTimeout(() => { box.hidden = true }, ms(3200))
 }
@@ -219,11 +230,33 @@ export function firstEl(id) {
   if (id === selfUserId) return $('game').classList.contains('duel-on') ? $('duel-me') : $('me')
   return $('game').classList.contains('duel-on') ? $('duel-opp') : document.querySelector(`#others .other[data-id="${CSS.escape(id)}"]`)
 }
+// Who goes first stays marked until anything else happens in the game: while the newest line in
+// the Log (a change of mine still on its way counts) is a "goes first" pick, as a reset makes.
+// Not before the pick's run across the players has had time to end, so it doesn't give it away.
+const FIRST_REVEAL_MS = 1900
+function standingFirst() {
+  const last = St.S.log.at(-1)
+  if (last?.k !== 'x' || last.p || last.roll?.kind !== 'pick' || last.roll.label !== 'goes first') return null
+  // (the server's Log has only what reached it: a change made here since, still on its way, counts)
+  if (St.changedSince(last.at)) return null
+  const wait = ms(FIRST_REVEAL_MS) - (St.serverNow() - last.at)
+  if (wait > 0) {
+    clearTimeout(standingFirst.later)
+    standingFirst.later = setTimeout(applyFirstMarks, wait + 20)
+    return null
+  }
+  return last.roll.id
+}
 export function applyFirstMarks() {
   document.querySelectorAll('.first-hi, .first-win').forEach(el => el.classList.remove('first-hi', 'first-win'))
   document.querySelectorAll('.first-badge').forEach(el => el.remove())
-  if (!firstMark) return
-  if (firstMark.until && Date.now() > firstMark.until) { firstMark = null; return }
+  if (firstMark?.until && Date.now() > firstMark.until) firstMark = null
+  // (the run across the players, or its few seconds' glow, come first)
+  const mark = firstMark ?? (id => id && {win: id, label: 'goes first'})(standingFirst())
+  if (!mark) return
+  applyMark(mark)
+}
+function applyMark(firstMark) {
   const hi = firstEl(firstMark.hi)
   if (hi && !firstMark.win) hi.classList.add('first-hi')
   const win = firstEl(firstMark.win)

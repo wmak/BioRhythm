@@ -46,10 +46,15 @@ often can't connect to each other directly.
 - **Commander damage**: one card above the opponents, folded until you open
   it, with a **Taken | Dealt** switch (Taken first; picking either opens the
   card). Taken has a tile for each opponent, and for each partner separately:
-  damage their commander dealt you, which also comes off your life. Dealt
-  records damage your commander deals them, sent to their phone like any other
-  change. Tap the halves for ±1, hold for ±5; 21 from one commander is lethal.
-  Folded, the title turns red when you're within 6 of that.
+  damage their commander dealt you, which also comes off your life. If an
+  opponent takes your commander and hits you with it, that damage counts too:
+  tap **+ from my own commander** under the tiles to add a **Mine** tile (it
+  stays while it's above 0; on a table display, a seat's ⚔ ☠ panel has
+  **+ from their own commander** for an **Own** row, and the number shows in
+  the seat's own place on its map). Dealt records damage your commander deals them,
+  sent to their phone like any other change. Tap the halves for ±1, hold for
+  ±5; 21 from one commander is lethal. Folded, the title turns red when you're
+  within 6 of that.
 - **Poison**: tap ☠ to start counting. Once anyone has had poison this game, the
   counter stays visible. 10 is lethal.
 - **Commander tax**: +2 for each cast, tracked per partner.
@@ -164,7 +169,7 @@ found and fixed.
 ```sh
 npm install        # once: test runner and vendoring tools
 npx playwright install chromium-headless-shell   # once: the browser the tests use
-npm run demo       # the demo on this Mac (below)
+npm run demo       # the demo, on a Mac (below)
 npm run serve      # or a plain local server: http://localhost:8080
 ```
 
@@ -175,8 +180,10 @@ npm run serve      # or a plain local server: http://localhost:8080
   `?demo` / `?demo=table` / `&busy` on any copy of the site.
 - **Local games**: a page served by the demo server (`npm run demo`, port 8090)
   uses the demo server's own copy of the sync server at the same address, so
-  phones on this Mac play without Cloudflare. `?sync=ws://…` picks another sync
-  server, but only on a local page.
+  phones on the same computer play without Cloudflare. `?sync=ws://…` picks another
+  sync server, but only on a local page. To try the local build on a real phone,
+  reach the demo server through an https address that forwards to it (a tunnel or
+  reverse proxy) and start it with `DEMO_ORIGINS=<that address>`; see `scripts/demo-server.mjs`.
 - **Real games from your own server**: other phones need the page over HTTPS.
   Browsers only allow the hashing the connection uses (`crypto.subtle`), the
   screen wake lock and notifications on HTTPS or localhost.

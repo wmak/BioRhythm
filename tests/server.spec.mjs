@@ -520,12 +520,17 @@ test('room storage: a write that fails (the day\'s rows used up) never stops the
   const c = await phoneConn('cat')
   expect(c.sent[0].type).toBe('welcome')
   const marks = a.sent.filter(m => m.type === 'saved').length
-  // Tried again after a pause (2 s, then longer), not in a loop; then everything is stored
-  let tries = 0
+  // Tried again after a pause, twice as long each time (2 s, 4, 8… in a real room; scaled with the
+  // bench's shorter save interval, 0.12 s, 0.24, 0.48…), not in a loop; then everything is stored
+  // (the times between tries, not how many fit in a window: each pause is about twice the last, so
+  // a loop, or pauses all the same length, fails however busy the machine is)
+  const tries = []
   const save = core.save.bind(core)
-  core.save = () => { tries++; save() }
-  await new Promise(r => setTimeout(r, 1000))
-  expect(tries).toBe(0)
+  core.save = () => { tries.push(performance.now()); save() }
+  await expect.poll(() => tries.length, {timeout: 4000}).toBeGreaterThanOrEqual(3)
+  const gaps = tries.slice(1).map((t, k) => t - tries[k])
+  for (let k = 1; k < gaps.length; k++) expect(gaps[k], `pause ${k + 1} after ${gaps[k - 1]} ms`).toBeGreaterThan(gaps[k - 1] * 1.5)
+  expect(gaps[0]).toBeGreaterThan(50) // (a pause, not straight away)
   failing = false
   await expect.poll(() => data.get('state')?.game.start, {timeout: 6000}).toBe(30)
   expect(data.get('state').players.ben.life).toBe(29)

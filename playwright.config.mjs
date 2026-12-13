@@ -4,7 +4,8 @@ import {defineConfig} from '@playwright/test'
 // so no public relays are needed. Test pages run the app's waiting timers 10x faster (SPEED in
 // app/env.js), so the suite is CPU-bound. It uses Playwright's Chrome headless shell, much lighter
 // per page than full Chrome (install once: npx playwright install chromium-headless-shell), with
-// three quarters of the cores as workers (more only adds contention).
+// three quarters of the cores as workers (a worker per core is only ~10% faster, and its
+// contention makes timing tests such as hold-to-repeat flaky).
 export default defineConfig({
   testDir: 'tests',
   timeout: 20000,

@@ -190,12 +190,29 @@ test('a change by someone else shows its size on the card, and on my own panel w
   const code = await host(a)
   await join(b, code)
   await join(c, code)
+  // Ben's and Cat's phones at real speed: a change's size shows for 1.6 s (at test speed, too
+  // briefly to check where it is, and then that it's on Ben's own panel too)
+  await b.goto(`/?testroom&speed=1#${code}`)
+  await c.goto(`/?testroom&speed=1#${code}`)
   await expect(card(a, 'Ben')).toBeVisible()
   await expect(card(c, 'Ben')).toBeVisible()
   await tapHalf(card(a, 'Ben'), 'left', 3)
   await expect(card(c, 'Ben').locator('.d')).toHaveText('−3')
+  // On the card's − side, level with the number, in place of its faint −
+  const where = () => card(c, 'Ben').evaluate(el => {
+    const d = el.querySelector('.d').getBoundingClientRect(), l = el.querySelector('.l').getBoundingClientRect(), mid = x => x.top + x.height / 2
+    const pos = el.querySelector('.d').classList.contains('pos')
+    return {side: d.right <= l.left ? 'left' : d.left >= l.right ? 'right' : 'over', level: Math.abs(mid(d) - mid(l)) < 6,
+      hint: getComputedStyle(el, pos ? '::after' : '::before').visibility}
+  })
+  expect(await where()).toEqual({side: 'left', level: true, hint: 'hidden'})
   await expect(b.locator('#me-delta')).toHaveText('−3')
   await expect(myLife(b)).toHaveText('17')
+  // A gain: on the + side
+  await expect(card(c, 'Ben').locator('.d')).toHaveCount(0, {timeout: 4000})
+  await tapHalf(card(a, 'Ben'), 'right', 2)
+  await expect(card(c, 'Ben').locator('.d')).toHaveText('+2')
+  expect(await where()).toEqual({side: 'right', level: true, hint: 'hidden'})
 })
 
 test('the menu shows the mode I chose at once, and the server\'s answer while open', async ({browser}) => {
@@ -236,7 +253,10 @@ test('a table on a real phone (no test id) keeps its seating through reloads', a
   for (let i = 0; i < 2; i++) {
     await t.reload()
     await expect(t.locator('#table')).toBeVisible()
-    await t.waitForTimeout(2500)
+    // Back in the game (the server's welcome, with everyone in it, has arrived), then a moment for
+    // anything that would still reseat it
+    await expect.poll(() => t.evaluate(async () => (await import('/app/store.js')).S.welcomed), {timeout: 10000}).toBe(true)
+    await t.waitForTimeout(500)
     expect(await names()).toBe(seating)
   }
 })

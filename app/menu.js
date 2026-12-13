@@ -1,5 +1,4 @@
 // The share sheet, the menu, reset, and sheet close buttons.
-import qrcode from '../vendor/qrcode.js'
 import {ask} from './ask.js'
 import {$, DEFAULT_LIFE, obs, showCode} from './env.js'
 import {bindSeg} from './input.js'
@@ -7,6 +6,7 @@ import {paintPartners} from './lobby.js'
 import {lastLogOn, setLastLogOn} from './log.js'
 import {changeSound, connectionState, setChangeSound} from './player.js'
 import {allPlayers, allTableSeats, isTable, playerRec, tableSeatsOf} from './peers.js'
+import {joinQrSvg} from './qr.js'
 import * as St from './store.js'
 import {leaveGame, me, removePlayer, resetGame, room, roomCode, roomUrl, selfUserId, setMode, setMyLife} from './sync.js'
 import {tableMode} from './table.js'
@@ -16,7 +16,8 @@ export function openShare() {
   paintConn()
   paintInvite()
   renderWho()
-  if (!$('share-sheet').open) $('share-sheet').showModal()
+  // (opened afresh: the picture again, the link under it only after a copy that fails)
+  if (!$('share-sheet').open) { $('share-sheet').classList.remove('show-url'); $('share-sheet').showModal() }
 }
 // The code, link and QR code. A new game exists only once the server has agreed to it, so until
 // then they wait: a friend who scanned early would be told there's no such game.
@@ -27,6 +28,7 @@ function paintInvite() {
   if ($('qr').dataset.url === showing) return
   $('qr').dataset.url = showing
   $('share-sheet').classList.toggle('starting', !ready)
+  $('share-sheet').classList.remove('show-url') // (another game's link: copied by a tap again first)
   $('copy-link').disabled = !ready
   if (!ready) {
     $('qr').replaceChildren()
@@ -34,10 +36,9 @@ function paintInvite() {
     $('share-url').textContent = 'The code appears once the game is ready.'
     return
   }
-  const qr = qrcode(0, 'M')
-  qr.addData(url)
-  qr.make()
-  $('qr').innerHTML = qr.createSvgTag({cellSize: 6, margin: 2, scalable: true})
+  // The code and link are drawn into the QR picture (so a screenshot carries them); the lines
+  // under it stay for the moment before the game is ready
+  $('qr').innerHTML = joinQrSvg(url, roomCode)
   $('share-code').textContent = showCode(roomCode)
   $('share-url').textContent = url
 }
@@ -70,13 +71,24 @@ function paintConn() {
 // connected now (a table display with the seats it keeps for people without a phone), then
 // players whose phone is asleep or gone. Anyone but me can be removed from here: a connected
 // phone is disconnected by the server, and anyone removed can join again with the code.
+// Each row's status as an icon too (the words stay, for screen readers and the one-column list):
+// me, connected now, asleep or gone (a phone), not connected (a table)
+const WHO_ICON = {
+  you: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
+  on: '<path d="M4 20v-3M9 20v-7M14 20V9M19 20V4"/>',
+  asleep: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  down: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5M3 3l18 18"/>',
+}
+const whoIcon = kind => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WHO_ICON[kind]}</svg>`
 function renderWho() {
   const row = (name, color, status, {off = false, remove = null} = {}) => {
     const li = document.createElement('li'); li.className = 'who' + (off ? ' off' : '')
     li.style.setProperty('--c', color || 'var(--muted)')
     const n = document.createElement('span'); n.className = 'who-n'; n.textContent = name
     const st = document.createElement('small'); st.className = 'who-st'; st.textContent = status
-    li.append(n, st)
+    const kind = status === 'You' ? 'you' : !off ? 'on' : /^Not connected/.test(status) ? 'down' : 'asleep'
+    const ic = document.createElement('span'); ic.className = `who-ic ${kind}`; ic.title = status; ic.innerHTML = whoIcon(kind)
+    li.append(n, ic, st)
     if (remove) {
       const b = document.createElement('button'); b.className = 'who-rm'; b.textContent = 'Remove'
       b.setAttribute('aria-label', `Remove ${name}`)
@@ -120,15 +132,26 @@ setInterval(() => { if ($('share-sheet').open) { paintConn(); paintInvite() } },
 setInterval(() => { if ($('share-sheet').open) renderWho() }, 1000)
 
 $('share').onclick = openShare
+// The copy button on the QR picture's corner: the link to the clipboard, and a tick for a moment
 $('copy-link').onclick = async () => {
   if (room?.isReady?.() === false) return
   const url = roomUrl(roomCode)
-  if (navigator.share) {
-    try { await navigator.share({title: 'Join my game', url}); return } catch {}
+  try { await navigator.clipboard.writeText(url) } catch {
+    // No clipboard here (or it was refused): the phone's share sheet if it has one, else the link
+    // under the picture, shown and selected, ready to copy by hand
+    // (the share sheet closed without sharing is the person's choice; refused or failing, the link)
+    if (navigator.share) {
+      try { await navigator.share({title: 'Join my game', url}); return } catch (e) { if (e?.name === 'AbortError') return }
+    }
+    $('share-sheet').classList.add('show-url')
+    getSelection()?.selectAllChildren($('share-url'))
+    return
   }
-  await navigator.clipboard?.writeText(url)
-  $('copy-link').textContent = 'Copied!'
-  setTimeout(() => { $('copy-link').textContent = 'Copy link' }, 1500)
+  $('share-sheet').classList.remove('show-url') // (copied after all: the picture is enough again)
+  const b = $('copy-link')
+  b.classList.add('copied'); b.setAttribute('aria-label', 'Link copied')
+  clearTimeout(b._t)
+  b._t = setTimeout(() => { b.classList.remove('copied'); b.setAttribute('aria-label', 'Copy link') }, 1500)
 }
 $('close-share').onclick = () => $('share-sheet').close()
 

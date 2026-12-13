@@ -13,6 +13,23 @@ async function newTable(page) {
 }
 const names = async t => (await t.locator('#seats .seat-name').allTextContents()).join(',')
 
+test('table: an empty seat is a card in its place, the size of the others, not a row squeezing them to lines', async ({browser}) => {
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  await newTable(t)
+  await expect(t.locator('#seats .seat-name')).toHaveCount(4)
+  // A place left empty mid-table (here with no connection, so nothing fills it)
+  await t.evaluate(async () => {
+    const [tb, St] = await Promise.all([import('/app/table.js'), import('/app/store.js')])
+    St.connectionDown()
+    tb.seats.splice(1, 0, null)
+    tb.renderTable()
+  })
+  await expect(t.locator('#seats .seat.empty')).toHaveCount(1)
+  const sizes = await t.locator('#seats .seat').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] }))
+  for (const s of sizes) expect(s).toEqual(sizes[0])
+  expect(sizes[0][1]).toBeGreaterThan(100)
+})
+
 test('table: − removes the table\'s own seats, used ones too, but never a phone\'s', async ({browser}) => {
   const t = await phone(browser, 'Table', {width: 844, height: 390}), a = await phone(browser, 'Ann')
   const code = await newTable(t)
@@ -28,8 +45,17 @@ test('table: − removes the table\'s own seats, used ones too, but never a phon
   await t.locator('#t-seat-minus').click()
   await t.locator('#t-seat-minus').click()
   await expect.poll(() => names(t)).toBe('Ann')
+  // Only Ann's seat left: − has nothing it can take away, so it's off
+  await expect(t.locator('#t-seat-minus')).toBeDisabled()
+  await t.waitForTimeout(400)
+  expect(await names(t)).toBe('Ann')
+  // A seat of the table's own again: − is back
+  await t.locator('#t-seat-plus').click()
+  await expect.poll(() => names(t)).toBe('Ann,Seat 1')
+  await expect(t.locator('#t-seat-minus')).toBeEnabled()
   await t.locator('#t-seat-minus').click()
   await expect.poll(() => names(t)).toBe('Ann')
+  await expect(t.locator('#t-seat-minus')).toBeDisabled()
 })
 
 const pendingSeats = (t, act) => t.evaluate(async act => (await import('/app/store.js')).pending(m => m.type === 'seat' && m.act === act).length, act)
@@ -42,7 +68,11 @@ test('table: − pressed with no connection asks once per seat, and the seats st
   await t.evaluate(() => { window.__offline = true })
   await t.waitForTimeout(400)
   await t.locator('#t-seats').click()
-  for (let i = 0; i < 6; i++) await t.locator('#t-seat-minus').click()
+  // Pressed until it's off (one seat left): six presses at most, so a − that stayed on would show
+  let presses = 0
+  while (presses < 6 && await t.locator('#t-seat-minus').isEnabled()) { await t.locator('#t-seat-minus').click(); presses++ }
+  expect(presses).toBe(3)
+  await expect(t.locator('#t-seat-minus')).toBeDisabled()
   await expect.poll(() => names(t)).toBe('Seat 4')
   await t.waitForTimeout(1000) // redraws meanwhile ask nothing more
   expect(await pendingSeats(t, 'remove')).toBe(3)
@@ -106,9 +136,13 @@ test('table: an odd number of seats puts one at the end of the table, or stretch
   await newTable(t)
   await t.locator('#t-seats').tap()
   await expect(t.locator('#t-odd')).toBeHidden() // 4 seats: nothing to choose
+  // − and + stay put as End | Rows comes and goes, so tapping one twice never lands on something else
+  const minusPlus = async () => [(await t.locator('#t-seat-minus').boundingBox()).x, (await t.locator('#t-seat-plus').boundingBox()).x]
+  const even = await minusPlus()
   await t.locator('#t-seat-minus').tap()
   await expect(t.locator('#seats .seat')).toHaveCount(3)
   await expect(t.locator('#t-odd')).toBeVisible()
+  expect(await minusPlus()).toEqual(even)
   await expect(t.locator('#t-odd [data-odd="end"]')).toHaveClass(/\bon\b/)
   const box = await t.locator('#seats').boundingBox()
   const seat = i => t.locator(`#seats .seat[data-i="${i}"]`)

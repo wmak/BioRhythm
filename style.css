@@ -11,6 +11,11 @@
   color-scheme: dark;
   /* Room for the phone's bottom bar; app/insets.js drops it where the page already stops above the bar */
   --sab: env(safe-area-inset-bottom, 0px);
+  /* The other edges (the camera cut-out, the status bar when drawn under it): kept as variables so
+     the table can hand each to the side it lands on when it's turned (see #table.landscape) */
+  --sat: env(safe-area-inset-top, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
 }
 html.no-sab { --sab: 0px; }
 
@@ -96,11 +101,20 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .who-st { flex: 0 3 auto; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who.off .who-n, .who.off::before { opacity: .5; }
 .who-rm { flex: none; min-height: 0; height: auto; padding: 4px 12px; font-size: 13px; line-height: 1.4; color: var(--danger); border-color: var(--danger); background: none; border-radius: 999px; }
+/* The status icon: green when connected, grey otherwise (red for a table that isn't connected) */
+.who-ic { flex: none; display: grid; place-items: center; color: var(--muted); }
+.who-ic.on { color: var(--pos, #4ade80); }
+.who-ic.down { color: var(--danger); }
+/* The status words go after the icon; with the icon there, they're only a label beside it */
+.who-ic + .who-st { margin-left: -4px; }
 
 .seg { display: flex; gap: 8px; }
 .seg button { flex: 1; font-size: 20px; font-weight: 700; }
 .seg button.on { border-color: var(--accent); color: var(--accent); }
-#join-table.on { border-color: var(--accent); color: var(--accent); }
+/* Join only with a whole code in the box (index.html: #code's pattern) */
+#join-card:has(#code:not(:valid)) #join { display: none; }
+/* Join as: Player | Table display (smaller than the life choices: it's a setting, not the answer) */
+.seg.join-as button { font-size: 16px; min-height: 44px; padding: 8px 12px; white-space: nowrap; }
 .seg.toggles button { font-size: 17px; white-space: nowrap; }
 
 /* ---------- Game ---------- */
@@ -155,7 +169,9 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .other .l { grid-area: life; position: relative; line-height: 1; font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .other .d { grid-area: delta; position: relative; font-size: 14px; font-weight: 700; }
 .other.dead .l { color: var(--danger); }
-.empty { color: var(--muted); text-align: center; padding: 14px; font-size: 15px; grid-column: 1 / -1; border: 1px dashed var(--line); border-radius: 18px; }
+/* (the "Waiting for players…" message across the cards; an empty table seat is a seat like any
+   other, in its place in the table's grid: see .seat.empty) */
+.empty:not(.seat) { color: var(--muted); text-align: center; padding: 14px; font-size: 15px; grid-column: 1 / -1; border: 1px dashed var(--line); border-radius: 18px; }
 
 .me {
   position: relative;
@@ -180,7 +196,14 @@ button.danger { background: transparent; color: var(--danger); border-color: var
   pointer-events: none;
 }
 .me.dead .me-life { color: var(--danger); }
-.me-delta { height: 32px; font-size: 26px; font-weight: 800; z-index: 1; pointer-events: none; }
+/* How much my life just changed by: on the side that changes it that way (− on the left, + on the
+   right, in place of the faint − or +), level with the number, as on the table's seats */
+.me-delta {
+  position: absolute; top: var(--life-mid, 50%); left: 22px; transform: translateY(-50%);
+  font-size: 40px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; z-index: 1; pointer-events: none;
+}
+.me-delta.pos { left: auto; right: 22px; }
+.me:has(.me-delta.neg:not(:empty)) #tap-minus > span, .me:has(.me-delta.pos:not(:empty)) #tap-plus > span { visibility: hidden; }
 .pos { color: #4ade80; }
 .neg { color: var(--danger); }
 
@@ -348,7 +371,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 
 
 /* ---------- Table display ---------- */
-#table { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 var(--sab); user-select: none; -webkit-user-select: none; }
+#table { height: 100dvh; display: flex; flex-direction: column; padding: var(--sat) var(--sar) var(--sab) var(--sal); user-select: none; -webkit-user-select: none; }
 #table .bar .chip { flex: none; }
 .arrange-hint { margin: 0 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .seats {
@@ -380,6 +403,13 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
   min-height: 44px; width: 44px; padding: 0; border-radius: 50%; font-size: 22px;
   background: #000; border: 1.5px solid var(--accent); color: var(--accent);
 }
+.seat-rot, .seat-rename { display: flex; align-items: center; justify-content: center; }
+.seat-rot svg, .seat-rename svg { display: block; flex: none; }
+.arrange-toast .hint-ic { width: 1.15em; height: 1.15em; vertical-align: -.22em; }
+/* Arranging the seats: the commander damage map stays, but only to look at (a tap on it picks the
+   seat to swap), and with no damage yet there's nothing to show in its place */
+#seats.arranging .cmd-map-slot { pointer-events: none; }
+#seats.arranging .cmd-open { visibility: hidden; }
 /* Table header has more buttons than the game header: keep it on one line on small phones */
 #table .bar { gap: 6px; padding: 8px; }
 #table .bar .chip { padding: 6px 10px; letter-spacing: 2px; --ls: 2px; }
@@ -597,7 +627,17 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 
 /* ---------- Table as a life counter ---------- */
 .seats .seat { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-.seat-h { position: absolute !important; top: 50%; transform: translateY(-50%); font-size: calc(var(--fit, 160px) * .14); color: rgba(255,255,255,.25); pointer-events: none; }
+.seat-h { position: absolute !important; top: var(--life-mid, 50%); transform: translateY(-50%); font-size: calc(var(--fit, 160px) * .14); color: rgba(255,255,255,.25); pointer-events: none; }
+/* How much the life just changed by: on the side that changes it that way (− on the left, + on the
+   right, where the faint − and + are, which it covers while it's there), level with the number */
+.seat-delta {
+  position: absolute !important; z-index: 3; pointer-events: none; transform: translateY(-50%);
+  top: calc(var(--life-mid, 50%)); left: 3%;
+  font-size: calc(var(--fit, 160px) * .16); font-weight: 800; font-variant-numeric: tabular-nums;
+  paint-order: stroke fill; -webkit-text-stroke: .1em #000; text-shadow: 0 1px 3px #000;
+}
+.seat-delta.pos { left: auto; right: 3%; }
+.card-tile:has(> .seat-delta.neg) > .seat-h.minus, .card-tile:has(> .seat-delta.pos) > .seat-h.plus { visibility: hidden; }
 .seat-h.minus { left: 4%; }
 .seat-h.plus { right: 4%; }
 .seat-rename {
@@ -650,6 +690,11 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
   #table.landscape {
     position: fixed; top: 0; left: 0; width: 100dvh; height: 100vw; min-height: 0; max-height: 100vw;
     transform-origin: top left; transform: rotate(90deg) translateY(-100%);
+    /* Turned a quarter clockwise, its top is the phone's right edge, its right the phone's
+       bottom, and so on: each side keeps clear of what's on the phone's edge it lands on. (Left
+       as they were, the phone's top inset, the camera cut-out in full screen, was an empty strip
+       across the table's top.) */
+    padding: var(--sar) var(--sab) var(--sal) var(--sat);
   }
 }
 #table .seat-count .text-btn { width: auto; padding: 0 12px; font-size: 13px; }
@@ -663,7 +708,9 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
   background: #000; border: 1px solid color-mix(in srgb, var(--c, #555) 60%, #000); color: var(--muted);
   font-size: 15px; z-index: 2;
 }
-.seat-overlay { position: fixed; inset: 0; z-index: 60; background: #000; }
+/* A size container, so the panel turned in it takes the screen's real size (cqw/cqh, app/table.js):
+   100vh is the screen with the browser's bar hidden on Android, longer than what's seen with it */
+.seat-overlay { position: fixed; inset: 0; z-index: 60; background: #000; container-type: size; }
 .seat-panel {
   position: absolute; left: 50%; top: 50%; padding: 16px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 10px; justify-content: safe center; /* safe: too tall → starts at the top and scrolls, ✕ stays reachable */
@@ -715,15 +762,66 @@ body:not(.poison-on) .ctr.poison { display: none !important; }
 .poison-start { flex: none !important; min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 18px; color: var(--muted); background: #000; border: 1px solid var(--line); }
 body.poison-on .poison-start { display: none; }
 
-/* ---------- Table: more breathing room ---------- */
-#table .bar, #table.landscape .bar { padding: 8px 16px; }
-.seats, #table.landscape .seats { gap: 12px; padding: 4px 16px 16px; }
+/* ---------- Table: tight, so the seats get the screen ---------- */
+#table .bar, #table.landscape .bar { padding: 2px 4px; }
+#table.landscape .bar .chip, #table.landscape .bar .icon-btn { min-height: 28px; }
+.seats, #table.landscape .seats { gap: 3px; padding: 0 3px 3px; }
+.seats .seat { border-radius: 12px; }
 .seat-inner { gap: 10px; padding: 14px; }
 .seat-name { margin-bottom: 2px; }
 .seat-cmd { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Table seat badges ---------- */
 .seat-badges { display: flex; gap: 14px; justify-content: center; align-items: center; margin-top: 4px; }
+/* Every commander's damage on a seat: a small map of the table under the life total, a cell per
+   place, each opponent's cell with what they've dealt this player; tapping it opens the seat's
+   ⚔ ☠ panel. Its slot takes the room it needs on the seat; the map in it is turned to line up
+   with the table. */
+.cmd-map-slot { flex: none; z-index: 2; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4%; max-width: 100%; }
+.cmd-map-box { flex: none; position: relative; }
+/* Before any commander damage: a ⚔ ☠ button where the map will be */
+.cmd-open {
+  flex: none; display: grid; place-items: center; box-sizing: border-box; line-height: 1; white-space: nowrap;
+  border-radius: var(--btn-radius, 8px); background: rgba(0,0,0,.75); color: rgba(255,255,255,.8);
+  border: 1px solid color-mix(in srgb, var(--c, #555) 60%, #000);
+}
+.cmd-map-slot:active > .cmd-open { filter: brightness(1.3); }
+/* Poison beside the map, in its row */
+.cmd-poison {
+  flex: none; display: inline-flex; align-items: center; gap: .2em; padding: .15em .35em; border-radius: 8px;
+  background: rgba(0,0,0,.75); border: 1px solid rgba(255,255,255,.22);
+  font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; color: #c5e88f;
+}
+.cmd-poison i { font-style: normal; font-weight: 400; }
+/* On a break: ☕ on the map's other side */
+.cmd-break { flex: none; line-height: 1; opacity: .85; }
+.cmd-poison.warn { color: var(--danger); border-color: var(--danger); }
+.cmd-poison.lethal { background: var(--danger); border-color: var(--danger); color: #000; }
+.cmd-map-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.cmd-map-slot:active :is(.cmd-map, .cmd-poison) { filter: brightness(1.3); }
+.cmd-map-box > .cmd-map {
+  position: absolute; left: 50%; top: 50%; display: grid; gap: 2px; padding: 2px; pointer-events: none;
+  border-radius: 8px; background: rgba(0,0,0,.75); border: 1px solid rgba(255,255,255,.22);
+}
+.cmd-cell-map {
+  display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; border-radius: 5px;
+  background: color-mix(in srgb, var(--c) 22%, #000); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent);
+}
+.cmd-cell-map > b { font-size: var(--cell-font, 14px); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; color: #fff; white-space: nowrap; }
+.cmd-cell-map.zero > b { color: rgba(255,255,255,.45); }
+.cmd-cell-map.warn { background: var(--c); }
+.cmd-cell-map.warn > b { color: #000; }
+.cmd-cell-map.lethal { background: var(--danger); border-color: var(--danger); }
+.cmd-cell-map.lethal > b { color: #000; }
+/* My own place: "me", filled in my colour */
+.cmd-cell-map.self { background: var(--c); border-color: var(--c); }
+.cmd-cell-map.self > b { color: #000; font-weight: 800; font-size: calc(var(--cell-font, 14px) * .8); }
+/* Its own place once its own commander has hit it: the number, full size (lethal turns it red) */
+.cmd-cell-map.self.hit > b { font-weight: 900; font-size: var(--cell-font, 14px); }
+.cmd-cell-map.self.hit.lethal { background: var(--danger); border-color: var(--danger); }
+/* (already filled in its colour: close to lethal, a red ring instead) */
+.cmd-cell-map.self.hit.warn { box-shadow: inset 0 0 0 2px var(--danger); }
+.cmd-cell-map.none { background: none; border: 1px dashed rgba(255,255,255,.15); }
 .seat-badge { display: inline-flex; align-items: center; gap: 5px; font-size: calc(var(--fit, 160px) * .1); font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); text-shadow: 0 1px 3px #000; }
 .seat-badge i { font-style: normal; font-weight: 400; color: var(--muted); }
 .seat-badge.warn, .seat-badge.warn i { color: var(--danger); }
@@ -731,7 +829,7 @@ body.poison-on .poison-start { display: none; }
 /* Seats are short in landscape: keep name, life and badges in view (the ⚔ ☠ button sits in the
    seat's own corner, turned with it, instead of taking a row) */
 .seat-inner { gap: 4px; padding: 10px 14px; }
-.seat-more { position: absolute !important; right: 10px; bottom: 10px; margin: 0; min-height: 36px; padding: 0 10px; font-size: 13px; }
+.seat-more { position: absolute !important; right: 3px; bottom: 3px; margin: 0; min-height: 30px; padding: 0 10px; font-size: 13px; }
 .seat-name { max-width: 70%; flex: none; }
 .seat-life { flex: none; }
 .seat-badges { margin-top: 0; }
@@ -741,8 +839,11 @@ body.poison-on .poison-start { display: none; }
 #table .bar .seat-count[hidden] { display: none; }
 #table .bar .seat-count button { min-height: 32px; width: 32px; padding: 0; font-size: 18px; }
 #table .bar .seat-count .text-btn { width: auto; padding: 0 8px; font-size: 12px; }
+#table .bar .seat-count button:disabled { opacity: .3; }
 #table .bar .t-odd { gap: 4px; margin-left: 6px; }
-#table .bar .t-odd[hidden] { display: none; }
+/* End | Rows (odd seat counts) keeps its room when it's off, so − n + is always as wide and − and +
+   stay put as the count goes odd and even: tapping + twice never lands on something else */
+#table .bar .t-odd.off { visibility: hidden; }
 #table .bar .t-odd button { width: auto; min-height: 32px; padding: 0 10px; font-size: 13px; font-weight: 700; }
 .arrange-toast {
   position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20; pointer-events: none;
@@ -911,6 +1012,25 @@ body.poison-on .poison-start { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .cmd-view::before, .cmd-view button { transition: none; } }
 .cmd-hint { margin: 0 6px 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Adds a tile for damage from my own commander: one short line under the tiles, on the right,
+   pulled up into the gap below them so it costs the card as little height as it can (the smallest
+   phones have about that much to spare). Its tap area reaches past the text, into the space round
+   the line and below the card, not over the tiles' − and + */
+.cmd-mine-add {
+  grid-column: 1 / -1; justify-self: end; position: relative; margin: -5px 2px -3px; padding: 0;
+  min-height: 0; line-height: 12px; background: none; border: 0; color: var(--muted); font-size: 11px;
+}
+.cmd-mine-add::after { content: ''; position: absolute; inset: -2px -10px -12px; }
+/* The room for that line: a little less under the hint, and on short phones, a partner pair's
+   tiles (the tallest in the row) a little shorter, so the card ends where it did */
+.dealt:has(.cmd-mine-add) .cmd-hint { margin-bottom: 3px; }
+@media (max-height: 699px) { .dealt:has(.cmd-mine-add) .me-cmdbox .cmd-cell.two .cmd-chip { min-height: 32px; } }
+/* In a table seat's ⚔ ☠ panel there's room: a line of its own, as large as the panel's labels,
+   clear of the tiles above it */
+#seat-panel-cmd .cmd-mine-add { margin: 2px 2px 0; padding: 6px 2px; line-height: 1.2; font-size: 15px; }
+#seat-panel-cmd .cmd-mine-add::after { inset: 0 -10px; }
+/* A removed player's damage (it still counts): greyed, its name in italics */
+.cmd-cell.gone .cmd-cell-name { color: var(--muted); font-style: italic; }
 /* Compact tiles here, so the open card leaves my life its room on a small phone */
 .dealt .cmd-cell { padding: 4px 4px 5px; gap: 3px; }
 .dealt .me-cmdbox .cmd-cell .cmd-chip, .dealt .cmd-chip { min-height: 36px; }
@@ -1110,6 +1230,10 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 }
 .card-tile > .other-art { position: absolute; inset: 0; display: flex; border-radius: inherit; opacity: 1; }
 .card-tile > :not(.other-art) { position: relative; }
+/* On commander art: a thin black outline round the numbers (drawn under the letters, so they keep
+   their shape), so white reads on pale, bright art too; small text gets a little more */
+.card-tile:has(> .other-art) :is(.l, .seat-life), .has-art .cmd-chip-val { paint-order: stroke fill; -webkit-text-stroke: .07em #000; }
+.card-tile:has(> .other-art) :is(.st, .seat-badge), .has-art :is(.cmd-chip-lbl, .cmd-chip-h) { paint-order: stroke fill; -webkit-text-stroke: .11em #000; }
 
 /* Opponent cards */
 .others .other, .others.compact .other {
@@ -1124,13 +1248,20 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
    and back up past the status line under the number (half of it) */
 .others .other::before, .others .other::after, .others.compact .other::before, .others.compact .other::after { top: calc(50% + 11px - 10px); bottom: auto; transform: translateY(-50%); z-index: 1; }
 .others .other:has(.other-art)::before, .others .other:has(.other-art)::after { color: rgba(255,255,255,.7); text-shadow: 0 1px 3px #000; }
-.others .other .d { top: 4px; right: 8px; }
+/* How much an opponent's life just changed by: on the card's − or + side, level with the number,
+   in place of that faint hint (as on my own panel and the table's seats) */
+.others .other .d { top: calc(50% + 11px - 10px); right: auto; left: 8px; transform: translateY(-50%); z-index: 2; font-size: 16px; font-weight: 800; line-height: 1; pointer-events: none; }
+.others .other .d.pos { left: auto; right: 8px; }
+.others .other:has(> .d.neg)::before, .others .other:has(> .d.pos)::after { visibility: hidden; }
 
 /* Table seats: the name, then the tile with life and badges (all turned to face the player) */
-.seat .seat-inner { justify-content: flex-start; gap: 6px; padding: 10px; }
+.seat .seat-inner { justify-content: flex-start; gap: 2px; padding: 3px; }
 .seat .seat-inner > .seat-name { flex: none; max-width: 70%; text-shadow: none; margin: 0; }
-.seat .seat-inner > .card-tile { flex: 1 1 auto; align-self: stretch; gap: 2px; padding: 6px 12%; }
+.seat .seat-inner > .card-tile { flex: 1 1 auto; align-self: stretch; gap: 2px; padding: 2px 3%; border-radius: 9px; }
 .seat .seat-inner > .card-tile .seat-life { text-shadow: 0 1px 3px #000, 0 0 16px #000; }
+/* With commander art the tile's top corners are square, so the art meets the name above it in a
+   straight line; the bottom corners stay rounded like the card's (opponent cards, seats, my panel) */
+.card-tile:has(> .other-art), .seat .seat-inner > .card-tile:has(> .other-art) { border-top-left-radius: 0; border-top-right-radius: 0; }
 
 /* Nothing on a card says a phone is asleep: its card looks the same as everyone else's */
 .other.offline, .others .other.offline { opacity: 1; border-color: color-mix(in srgb, var(--c, #555) 65%, #000); }
@@ -1165,12 +1296,34 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .update-banner[hidden] { display: none; }
 
 /* Connection page before the server has made the game: no QR code or code to share yet */
-#share-sheet.starting .qr { display: none; }
+#share-sheet.starting .qr-wrap { display: none; }
+/* The QR picture is the copy-link button: the copy mark on its top right corner says so (over
+   the white margin, clear of the code's squares), and turns to a tick once copied */
+.sheet .qr-wrap {
+  position: relative; display: block; width: 100%; max-width: 340px; min-height: 0; height: auto; max-height: none; align-self: start; margin: 0 auto;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.sheet .qr-wrap .qr { max-width: none; }
+.sheet .qr-wrap:active .qr { transform: scale(.98); }
+.sheet .qr-wrap:disabled { cursor: default; }
+.qr-copy {
+  position: absolute; top: -10px; right: -10px; width: 44px; height: 44px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: #000; color: #fff; border: 2px solid #fff; pointer-events: none;
+}
+.qr-wrap.copied .qr-copy { background: var(--accent); color: #000; border-color: var(--accent); }
+.qr-wrap.copied .qr-copy svg { display: none; }
+.qr-wrap.copied .qr-copy::after { content: '✓'; font-size: 22px; font-weight: 900; line-height: 1; }
+/* Once the game is ready the code and link are in the QR picture: not again under it */
+#share-sheet:not(.starting) :is(#share-code, #share-url) { display: none; }
+/* … unless it couldn't be copied (no clipboard, no share sheet): the link, selected, to copy by hand */
+#share-sheet.show-url #share-url { display: block; user-select: all; }
 #share-sheet.starting .big-code { font-size: 24px; letter-spacing: normal; color: var(--muted); font-weight: 700; }
 
 /* Short phones: the counters card's spacing tightens a little before it has to scroll */
 @media (orientation: portrait) and (max-height: 700px) {
-  #game .me-extra:not(.collapsed) { padding: 6px; gap: 6px; min-height: 110px; }
+  /* (its least: the commander damage card's header and one row of tiles, with the hint, whole) */
+  #game .me-extra:not(.collapsed) { padding: 6px; gap: 6px; min-height: 111px; }
   #game .me-extra .extra-toggle { min-height: 30px; }
   #game .me-extra .me-counters { gap: 6px; }
 }
@@ -1183,6 +1336,61 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .conn-text span { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .conn.down { border-color: var(--danger); }
 .conn.down b { color: var(--danger); }
+
+/* The table's connection page, sideways: the QR code and how to join on the left, the connection
+ and who's in the game on the right (a phone keeps the one column). Sideways means the phone
+ is, or the table is drawn turned on an upright phone (html.table-wide, app/table.js); in that
+ case the page is turned with it, as the table is (#table.landscape), keeping clear of what's
+ on each of the phone's edges. --sheet-h: the page's height as it's seen. */
+/* (the dice page and a roll's result over the table too: below) */
+html.table-turned :is(#share-sheet, #rng-sheet)[open], html.table-turned .roll-show:not(.inline) {
+  --sheet-h: 100vw;
+  position: fixed; inset: 0 auto auto 0; width: 100dvh; height: 100vw; max-height: 100vw; max-width: none; margin: 0;
+  transform-origin: top left; transform: rotate(90deg) translateY(-100%); animation: none;
+  padding: calc(12px + var(--sar)) calc(20px + var(--sab)) calc(12px + var(--sal)) calc(20px + var(--sat));
+}
+/* Turned, the screen's width is the page's height and the other way round: the result's sizes
+   that go by the screen swap them */
+html.table-turned .roll-show:not(.inline) .roll-v { font-size: min(34dvh, 30vw, 140dvh / var(--chars, 3)); max-width: calc(100dvh - 24px); }
+html.table-turned .roll-show:not(.inline) .roll-dice { max-width: calc(100dvh - 32px); }
+/* The dice page turned is wide and low, as on a phone held sideways: the same compact layout */
+html.table-turned #rng-sheet { gap: 8px; }
+html.table-turned #rng-sheet > h2:first-of-type { font-size: 24px; margin-bottom: 2px; }
+html.table-turned #rng-sheet button.big { padding: 6px 0; font-size: 22px; }
+html.table-turned #rng-sheet .sheet-label { margin-top: 4px; }
+html.table-turned .rng-dice { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+html.table-turned .rng-dice button[data-sides="2"] { grid-column: auto; flex-direction: column; gap: 2px; }
+html.table-turned .rng-dice button { min-height: 52px; font-size: 15px; gap: 2px; }
+html.table-turned .rng-dice .dicon { width: 20px; height: 20px; }
+html.table-wide #share-sheet[open] {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; row-gap: 12px;
+  grid-template-areas: "h h" "qr conn" "qr who" "code who" "url who";
+  grid-auto-rows: auto; align-content: start;
+}
+html.table-wide #share-sheet > h2 { grid-area: h; }
+/* The QR as large as the screen's height allows under the heading (the picture is a little
+   taller than wide, for the link under it), so the page doesn't scroll */
+html.table-wide #share-sheet > .qr-wrap { grid-area: qr; max-width: min(340px, calc((var(--sheet-h, 100dvh) - 96px) * .9)); }
+html.table-wide #share-sheet > .big-code { grid-area: code; }
+html.table-wide #share-sheet > #share-url { grid-area: url; }
+/* (Done is hidden on the table, the ✕ closes: its row would only add a gap at the bottom) */
+html.table-wide #share-sheet > .row { display: none; }
+html.table-wide #share-sheet > .conn { grid-area: conn; align-self: start; }
+html.table-wide #share-sheet > .share-who { grid-area: who; align-self: start; border-top: 0; padding-top: 0; }
+/* The connection box in one line while all is well (who's in the game is in the list under
+   it); a problem keeps its explanation */
+html.table-wide #share-sheet > .conn { padding: 8px 12px; }
+html.table-wide #share-sheet > .conn:has(.dot.live:not(.sending)) #conn-detail { display: none; }
+/* Five or more in the list: two columns, each row its name, status icon and a small ✕ (the
+   status words go, the icon says it; Remove keeps its name for screen readers), so six phones
+   and more fit the screen without scrolling */
+html.table-wide .share-who-list:has(> li:nth-child(5)) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+html.table-wide .share-who-list:has(> li:nth-child(5)) .who { border-bottom: 1px solid var(--line); }
+html.table-wide .share-who-list:has(> li:nth-child(5)) .who-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html.table-wide .share-who-list:has(> li:nth-child(5)) .who-rm {
+  width: 30px; height: 30px; padding: 0; font-size: 0; border-radius: 50%; display: grid; place-items: center;
+}
+html.table-wide .share-who-list:has(> li:nth-child(5)) .who-rm::after { content: '✕'; font-size: 13px; }
 
 /* ---------- Names in a player's colour stay readable, whatever the colour ----------
    Each gets a halo of the opposite lightness: dark for light colours (as before), light for dark
@@ -1251,6 +1459,5 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
   position: absolute; left: 50%; top: calc(50% - 4px); transform: translate(-50%, -50%); z-index: 5; pointer-events: none;
   display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; padding: 8px 8px 6px;
   background: #fff; color: #000; border: 4px solid #000; border-radius: 14px;
-  font-size: 15px; font-weight: 800; letter-spacing: 1px;
 }
-#t-qr svg { display: block; width: clamp(96px, 32vmin, 200px); height: auto; aspect-ratio: 1; }
+#t-qr svg { display: block; width: clamp(110px, 36vmin, 220px); height: auto; }

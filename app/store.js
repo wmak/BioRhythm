@@ -14,7 +14,7 @@
 // Everything else I do (a reset, a roll, my name…) is a control: kept on the phone with its own
 // id until the server answers, sent before my changes, and sent again (same id, so it runs once)
 // on every connection and whenever an answer is overdue.
-import {MAX_D, applyChange, countersOf, validChange} from '../server/rules.js'
+import {applyChange, countersOf, maxD, validChange} from '../server/rules.js'
 import {undoneSet} from '../server/game.js'
 import {ms, store as ls} from './env.js'
 
@@ -57,7 +57,7 @@ const uid = () => [...crypto.getRandomValues(new Uint8Array(9))].map(b => b.toSt
 export const serverNow = () => Date.now() + S.offset
 const REWIND = new Set(['reset', 'revert', 'restore'])
 // Only the newest of these means anything: an older one still waiting is replaced
-const LATEST = new Set(['profile', 'mode', 'break', 'push'])
+const LATEST = new Set(['profile', 'mode', 'break', 'push', 'order'])
 // Done in the moment: one pressed offline and still not sent a minute later is dropped (a roll
 // or a revert arriving an hour later, when the game has moved on, would only confuse)
 const MOMENT = new Set(['roll', 'pick', 'revert', 'restore', 'call', 'kick'])
@@ -268,7 +268,7 @@ const sameCounters = (a, b) => flat(a) === flat(b)
 // has no floor that matters (−999), so its taps both ways add up.
 // (a life total typed in stays a change of its own: taps before it don't count after it, and taps
 // after it go after it)
-const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && Math.abs(a.d + b.d) <= MAX_D && a.set === undefined && b.set === undefined &&
+const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && Math.abs(a.d + b.d) <= maxD(a) && a.set === undefined && b.set === undefined &&
   ((a.kind || 'life') === 'life' || Math.sign(a.d) === Math.sign(b.d))
 // Unsent changes to one counter, made after the same reset, become one change before they go,
 // even with changes to other counters between them (a long offline backlog: fewer to send)
@@ -397,6 +397,8 @@ export const rewindPending = () => !!myRewind()
 // ---------- Reading the game ----------
 // Changes of mine the server doesn't have yet (drawn on top of its state)
 const pendingOps = () => outbox.filter(o => o.st !== 'acked')
+// A change of mine made after serverAt (the server's clock) still on its way to the server
+export const changedSince = serverAt => pendingOps().some(o => (o.tt ?? 0) + S.offset > serverAt)
 // Commander damage from this source still on its way to the server
 export const dealtPending = src => pendingOps().some(o => o.kind === 'cmd' && o.src === src)
 export const sending = () => outbox.some(o => o.st === 'sent' || (o.st === 'new' && S.welcomed)) || ctls.some(c => c.st === 'sent' || (c.st === 'new' && S.welcomed))

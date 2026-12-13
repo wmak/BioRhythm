@@ -10,8 +10,11 @@
 
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? Math.round(v) : 0))
 export const LIFE_LO = -999, LIFE_HI = 9999
-// The most one change can move a counter: from the lowest life to the highest
+// The most one change can move a counter: life from its lowest to its highest (a total typed in
+// can go anywhere); commander damage, poison and tax, which only go by taps, 200
 export const MAX_D = LIFE_HI - LIFE_LO
+export const MAX_D_TAPS = 200
+export const maxD = op => (op?.kind || 'life') === 'life' ? MAX_D : MAX_D_TAPS
 
 export const CHANGES = {
   // A life change with set (a total typed in) makes life exactly that, whatever else changed it
@@ -31,7 +34,7 @@ export const CHANGES = {
 }
 export const kindOf = op => op.kind || 'life'
 export function validChange(op) {
-  if (!op || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > MAX_D) return false
+  if (!op || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > maxD(op)) return false
   if (op.set !== undefined) return kindOf(op) === 'life' && Number.isInteger(op.set) && op.set >= LIFE_LO && op.set <= LIFE_HI
   if (op.kind === 'cmd') return typeof op.src === 'string' && op.src.length <= 40 && [0, 1].includes(op.i)
   if (op.kind === 'tax') return [0, 1].includes(op.i)
@@ -41,3 +44,7 @@ export const countersOf = p => ({life: p.life, cmd: p.cmd || {}, poison: p.poiso
 export const applyChange = (p, op) => validChange(op) ? CHANGES[kindOf(op)](countersOf(p), op) : countersOf(p)
 // Dice in one roll at most (a roll of several is one message, one Log line)
 export const ROLL_DICE_MAX = 20
+// How long a die spins (ms): SPIN_MS normally; rolls made in a row from the Menu's dice sheet spin
+// shorter, down to SPIN_MIN_MS. The roll carries its length so every phone spins as long.
+export const SPIN_MS = 650, SPIN_MIN_MS = 150
+export const cleanSpin = s => Number.isInteger(s) && s >= SPIN_MIN_MS && s < SPIN_MS ? s : null

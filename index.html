@@ -50,10 +50,17 @@
         <button class="tab by-link-hide" role="tab" id="new-toggle" aria-selected="false" aria-controls="new-card">Create</button>
       </div>
       <div class="card-body" id="join-card" role="tabpanel" aria-labelledby="join-toggle">
-        <input id="code" class="code-input" placeholder="ABC-123" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        <!-- How this phone joins: as a player, or as the table display. A complete code joins
+             straight away, in whichever is chosen. -->
+        <div class="seg join-as by-link-hide" id="join-as" role="radiogroup" aria-label="Join as">
+          <button id="join-player" role="radio" aria-checked="true" class="on">Player</button>
+          <button id="join-table" role="radio" aria-checked="false">Table display</button>
+        </div>
+        <!-- required + pattern: the box is :valid only with a whole code, and Join shows only then
+             (typing the last character joins by itself; Join is for a code put there for you) -->
+        <input id="code" class="code-input" placeholder="ABC-123" autocapitalize="characters" autocomplete="off" spellcheck="false" required pattern="\s*[A-Za-z0-9]{3}-?[A-Za-z0-9]{3}\s*">
         <p id="code-error" class="code-error" hidden></p>
         <button id="join" class="primary">Join</button>
-        <button id="join-table">Join as table display</button>
         <button id="show-new" class="link-btn by-link-show">Start a new game instead</button>
       </div>
       <div class="card-body collapsed" id="new-card" role="tabpanel" aria-labelledby="new-toggle">
@@ -189,7 +196,7 @@
         <span id="t-code">----</span><span id="t-count" class="peer-count"></span>
       </button>
       <span class="status-text" id="t-status"></span>
-      <span class="seat-count" id="t-seatbar" hidden><button id="t-seat-minus" aria-label="One seat fewer">−</button><span><b id="t-seat-n">4</b> seats</span><button id="t-seat-plus" aria-label="One more seat">+</button><span class="seg t-odd" id="t-odd" role="group" aria-label="Odd seat layout" hidden><button data-odd="end">End</button><button data-odd="rows">Rows</button></span></span>
+      <span class="seat-count" id="t-seatbar" hidden><button id="t-seat-minus" aria-label="One seat fewer">−</button><span><b id="t-seat-n">4</b> seats</span><button id="t-seat-plus" aria-label="One more seat">+</button><span class="seg t-odd off" id="t-odd" role="group" aria-label="Odd seat layout" inert><button data-odd="end">End</button><button data-odd="rows">Rows</button></span></span>
       <button id="t-seats" class="icon-btn text-btn">Seats</button>
       <button id="t-log" class="icon-btn text-btn">Log</button>
       <button id="t-first" class="icon-btn" aria-label="Random first player"><svg class="die" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></button>
@@ -197,7 +204,7 @@
       <button id="t-full" class="icon-btn" aria-label="Full screen" hidden>⛶</button>
       <button id="t-exit" class="icon-btn text-btn" aria-label="Stop table display">Exit</button>
     </header>
-    <div class="arrange-toast" id="t-hint" hidden>Tap two seats to swap · ⟳ turns · ✎ renames</div>
+    <div class="arrange-toast" id="t-hint" hidden>Tap two seats to swap · <svg class="hint-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="the turn button"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4.5h-4.5"/></svg> turns · <svg class="hint-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="the pencil button"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg> renames</div>
     <section id="seats" class="seats"></section>
   </main>
 
@@ -224,11 +231,15 @@
       <span class="dot" id="conn-dot"></span>
       <div class="conn-text"><b id="conn-title"></b><span id="conn-detail"></span></div>
     </div>
-    <div id="qr" class="qr"></div>
+    <!-- The QR picture (the code and link are drawn in it): tapping it copies the link, as the
+         copy mark on its corner says -->
+    <button id="copy-link" class="qr-wrap" aria-label="Copy link">
+      <span id="qr" class="qr"></span>
+      <span class="qr-copy" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></span>
+    </button>
     <div class="big-code" id="share-code">----</div>
     <p class="hint" id="share-url"></p>
     <div class="row">
-      <button id="copy-link">Copy link</button>
       <button id="close-share" class="primary">Done</button>
     </div>
     <div class="share-who"><span class="share-who-h">Players</span><ul id="share-who" class="share-who-list"></ul></div>

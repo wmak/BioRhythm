@@ -1,17 +1,17 @@
 // The table display: a phone in the middle of the table showing every seat. Its own seats (people
 // without a phone) are players in the server's game like any other, so any phone can change them
 // and they stay when the table sleeps; the table only keeps where each seat sits and faces.
-import qrcode from '../vendor/qrcode.js'
+import {joinQrSvg} from './qr.js'
 import {renderArtStrip} from './art.js'
-import {applyFirstMarks, firstMark, openRng} from './dice.js'
+import {applyFirstMarks, openRng} from './dice.js'
 import {ask} from './ask.js'
-import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, demo, ms, showCode, store, touchRoom} from './env.js'
+import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, demo, ms, showCode, store, touchRoom} from './env.js'
 import {bindHold, tileTap} from './input.js'
-import {cleanCode, lobbyByLink, randomCode, wantTable} from './lobby.js'
+import {lobbyByLink, onJoinTable, randomCode} from './lobby.js'
 import {renderHistory} from './log.js'
 import {openReset, openShare} from './menu.js'
-import {allPlayers, artOf, cmdLabel, onlineUsers, tableSeatsOf} from './peers.js'
-import {updatePoisonFlag} from './player.js'
+import {allPlayers, artOf, cmdLabel, goneSources, inGame, onlineUsers, tableSeatsOf} from './peers.js'
+import {rowSpans, updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import * as St from './store.js'
 import {closeRoom, keepAwake, networkDown, openRoom, releaseWake, room, roomCode, roomUrl, selfUserId, sendAdjust, sendOp, setRoomCode} from './sync.js'
@@ -39,6 +39,52 @@ export const tableLandscape = true // always; players turn individual seats with
 export const tableTurned = () => tableLandscape && matchMedia('(orientation: portrait)').matches
 // A computer (mouse and a screen standing up): every seat faces the same way, and ⛶ goes full screen
 export const onDesktop = () => matchMedia('(hover: hover) and (pointer: fine)').matches
+// How much each seat's life just changed by, shown on the seat for a moment (as phones show it on
+// their cards): from the life the table shows, so the table's own taps, phones' changes and going
+// back all count, gathered while they keep coming. A new game (a reset) starts again.
+const SEAT_DELTA_MS = 1600
+const seatDelta = new Map() // id -> {sum, timer}
+const seatLife = new Map() // id -> the life last shown
+let deltaGame = null
+// Starting again (a new game, or coming back: see below) forgets the lives last shown, so what
+// changed meanwhile isn't shown as if it had just happened
+function forgetSeatDeltas() {
+  for (const r of seatDelta.values()) clearTimeout(r.timer)
+  seatDelta.clear(); seatLife.clear()
+}
+// Away: the screen off or hidden, or the connection lost (the server's state is old until its
+// next welcome)
+document.addEventListener('visibilitychange', () => { if (document.hidden) forgetSeatDeltas() })
+function noteSeatDeltas(all) {
+  const game = St.S.game?.id ?? null
+  if (game !== deltaGame) { deltaGame = game; forgetSeatDeltas() }
+  // (nobody sees a hidden screen: changes then are what changed while away)
+  if (!St.S.welcomed || document.hidden) { forgetSeatDeltas(); return }
+  for (const [id, p] of Object.entries(all)) {
+    const was = seatLife.get(id)
+    seatLife.set(id, p.life)
+    if (was == null || was === p.life) continue
+    const r = seatDelta.get(id) ?? {sum: 0}
+    r.sum += p.life - was
+    clearTimeout(r.timer)
+    r.timer = setTimeout(() => { seatDelta.delete(id); if (tableMode) renderTable() }, ms(SEAT_DELTA_MS))
+    if (r.sum) seatDelta.set(id, r); else { clearTimeout(r.timer); seatDelta.delete(id) }
+  }
+}
+// For the stylesheet, on <html>: table-turned while the table is drawn turned on an upright phone
+// (its connection page turns with it), table-wide while it's sideways either way (the connection
+// page then takes two columns)
+function markTableShape() {
+  const turned = tableMode && tableTurned()
+  document.documentElement.classList.toggle('table-turned', turned)
+  document.documentElement.classList.toggle('table-wide', tableMode && (turned || matchMedia('(orientation: landscape)').matches))
+}
+// The arranging buttons' icons: turn the seat a quarter clockwise, rename it
+const seatIcon = path => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`
+const SEAT_ICON = {
+  rot: seatIcon('<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4.5h-4.5"/>'),
+  rename: seatIcon('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+}
 export const layoutKey = () => `biorhythm:layout:${roomCode}`
 export const saveTable = () => {
   touchRoom(roomCode) // this game is in use: keep its saved data (see forgetOldRooms)
@@ -79,6 +125,7 @@ export function startTable(code, startLife, {rejoin = false} = {}) {
   lobbyByLink(null)
   tableMode = true
   lastOwn = new Set()
+  sentOrder = '' // (a new game hasn't been told the seating, even if it's the same as the last one's)
   setRoomCode(code)
   history.replaceState(null, '', '#' + code)
   if (!demo) store.set('biorhythm:tableRoom', code) // a demo visit never changes what a real table phone reopens as
@@ -128,6 +175,7 @@ export async function leaveTable({leave = true, forget = true} = {}) {
   releaseWake()
   // The table locked the screen to landscape; the rest of the app is a portrait phone again
   try { screen.orientation?.unlock?.() } catch {}
+  markTableShape()
   $('table').hidden = true
   $('lobby').hidden = false
 }
@@ -209,16 +257,11 @@ export function syncSeats(ids) {
 }
 
 
-// The join link as an SVG QR code, made once per game
+// The join link as an SVG QR code with the code and link under it, made once per game
 let qrSvg = {url: '', svg: ''}
 function joinQr(code) {
   const url = roomUrl(code)
-  if (qrSvg.url !== url) {
-    const qr = qrcode(0, 'M')
-    qr.addData(url)
-    qr.make()
-    qrSvg = {url, svg: qr.createSvgTag({cellSize: 4, margin: 2, scalable: true})}
-  }
+  if (qrSvg.url !== url) qrSvg = {url, svg: joinQrSvg(url, code)}
   return qrSvg.svg
 }
 
@@ -244,15 +287,25 @@ export function renderTable() {
   $('t-seatbar').hidden = !arranging
   $('t-status').hidden = arranging
   $('t-seat-n').textContent = seats.length
+  // − only removes the table's own seats (see its onclick): with none left, or one seat, it can't
+  // do anything, so it's off (a phone's seat goes when the player is removed, on the connection page)
+  const mine = mySeats()
+  $('t-seat-minus').disabled = seats.length <= 1 || !seats.some(id => id && mine[id])
 
   const n = seats.length
   const box = $('seats')
   const grid = seatGrid(n)
   box.style.gridTemplateColumns = grid.template
   box.style.setProperty('--rows', grid.rows)
-  $('t-odd').hidden = !(arranging && n >= 3 && n % 2 === 1)
+  // End | Rows, only for odd counts: when there's nothing to choose it's switched off but keeps its
+  // room (not hidden), so − and + beside it never move as the count goes odd and even
+  const odd = n >= 3 && n % 2 === 1
+  $('t-odd').classList.toggle('off', !odd)
+  $('t-odd').inert = !odd
   for (const b of $('t-odd').children) b.classList.toggle('on', b.dataset.odd === oddLayout)
   $('table').classList.toggle('landscape', tableLandscape)
+  markTableShape()
+  noteSeatDeltas(all)
   box.classList.toggle('arranging', arranging)
   box.replaceChildren(...seats.map((id, i) => {
     const p = id ? all[id] : null
@@ -281,14 +334,26 @@ export function renderTable() {
       const nm = document.createElement('div'); nm.className = 'seat-name'; nm.textContent = p.name
       const lf = document.createElement('div'); lf.className = 'seat-life' + (p.life <= 0 || lethal ? ' dead' : ''); lf.textContent = p.life
       tile.append(lf)
+      // How much it just changed by, for a moment (as a phone's cards show)
+      const dl = seatDelta.get(id)?.sum
+      if (dl) {
+        const d = document.createElement('span')
+        d.className = 'seat-delta ' + (dl > 0 ? 'pos' : 'neg')
+        d.textContent = (dl > 0 ? '+' : '−') + Math.abs(dl)
+        tile.append(d)
+      }
       inner.append(nm, tile)
       if (!arranging) {
-        const more = document.createElement('button')
-        more.className = 'seat-more'
-        more.dataset.id = id
-        more.setAttribute('aria-label', `Commander damage, poison and tax for ${p.name}`)
-        more.textContent = ledger() ? '☠' : '⚔ ☠'
-        inner.append(more)
+        // 1v1 (no commander damage map): a ☠ button opens the seat's panel. In a Commander game
+        // the map under the life total does (placeCmdChips)
+        if (ledger()) {
+          const more = document.createElement('button')
+          more.className = 'seat-more'
+          more.dataset.id = id
+          more.setAttribute('aria-label', `Poison and tax for ${p.name}`)
+          more.textContent = '☠'
+          inner.append(more)
+        }
         const lo = document.createElement('span'); lo.className = 'seat-h minus'; lo.textContent = '−'
         const hi = document.createElement('span'); hi.className = 'seat-h plus'; hi.textContent = '+'
         tile.append(lo, hi)
@@ -308,9 +373,11 @@ export function renderTable() {
       if (!ledger()) for (const [src, arr] of Object.entries(p.cmd || {})) {
         for (const v of (arr || []).slice(0, all[src]?.commanders === 2 ? 2 : 1)) if (v > worstCmd) { worstCmd = v; worstColor = all[src]?.color }
       }
-      if (worstCmd) badge('⚔', worstCmd, worstCmd >= CMD_LETHAL - 6 ? 'warn' : '', worstColor)
-      if (p.poison) badge('☠', p.poison, p.poison >= POISON_LETHAL - 3 ? 'warn' : '')
-      if (p.brk) badge('☕', '', 'muted')
+      // (with every commander's damage shown round the seat, the worst alone would only repeat it)
+      if (worstCmd && !cmdShown()) badge('⚔', worstCmd, worstCmd >= CMD_LETHAL - 6 ? 'warn' : '', worstColor)
+      // (with the map shown, poison sits beside it instead: placeCmdChips)
+      if (p.poison && !cmdShown()) badge('☠', p.poison, p.poison >= POISON_LETHAL - 3 ? 'warn' : '')
+      if (p.brk && !cmdShown()) badge('☕', '', 'muted') // (with the map shown, beside it instead)
       if (badges.childElementCount) tile.append(badges)
     } else {
       const e = document.createElement('div'); e.className = 'seat-empty'; e.textContent = arranging ? 'Empty seat' : ''
@@ -320,7 +387,8 @@ export function renderTable() {
     if (arranging) {
       const r = document.createElement('button')
       r.className = 'seat-rot'
-      r.textContent = '⟳'
+      // (drawn, not a font's ⟳: that sits off-centre and changes size from phone to phone)
+      r.innerHTML = SEAT_ICON.rot
       r.setAttribute('aria-label', 'Turn this seat')
       r.onclick = e => {
         e.stopPropagation()
@@ -332,7 +400,7 @@ export function renderTable() {
       if (own[id]) {
         const ed = document.createElement('button')
         ed.className = 'seat-rename'
-        ed.textContent = '✎'
+        ed.innerHTML = SEAT_ICON.rename
         ed.setAttribute('aria-label', 'Rename this seat')
         ed.onclick = async e => {
           e.stopPropagation()
@@ -363,15 +431,49 @@ export function renderTable() {
     const q = document.createElement('div')
     q.id = 't-qr'
     q.dataset.url = roomUrl(roomCode)
-    q.innerHTML = joinQr(roomCode)
-    const c = document.createElement('span'); c.textContent = showCode(roomCode)
-    q.append(c)
+    q.innerHTML = joinQr(roomCode) // (the code and link are in the picture)
     box.append(q)
   }
   updatePoisonFlag()
   sizeSeats()
+  shareOrder()
   if (editSeat && !$('seat-overlay').hidden) buildSeatPanel()
-  if (firstMark) applyFirstMarks()
+  applyFirstMarks()
+}
+
+// The seating, clockwise, for the server to keep (phones order their opponents by it, see
+// aroundTable): from where each seat is on this screen, by its angle around the middle of the
+// seats, so every layout (odd counts, a phone held upright and the view turned) comes out right.
+// Sent when it differs from the server's, once until that changes.
+let sentOrder = ''
+// Where each taken seat's middle is on screen, and the middle of them all
+export function seatCentres() {
+  const box = $('seats').getBoundingClientRect()
+  if (!box.width) return null
+  const at = new Map()
+  for (const el of document.querySelectorAll('#seats .seat[data-i]')) {
+    const id = seats[+el.dataset.i], r = el.getBoundingClientRect()
+    if (id) at.set(id, {x: r.left + r.width / 2, y: r.top + r.height / 2, el})
+  }
+  return {cx: box.left + box.width / 2, cy: box.top + box.height / 2, at}
+}
+// The seats' ids clockwise round the table, as this screen shows them; from one seat, the others
+// clockwise after it
+export function clockwiseIds(from = null) {
+  const c = seatCentres()
+  if (!c) return seats.filter(Boolean)
+  // (screen y grows downwards, so a growing angle goes clockwise)
+  const ids = [...c.at].map(([id, p]) => ({id, a: Math.atan2(p.y - c.cy, p.x - c.cx)})).sort((x, y) => x.a - y.a).map(x => x.id)
+  const k = from ? ids.indexOf(from) : -1
+  return k < 0 ? ids : [...ids.slice(k + 1), ...ids.slice(0, k)]
+}
+function shareOrder() {
+  if (!St.S.welcomed || !seatCentres()) return
+  const ids = clockwiseIds()
+  const key = JSON.stringify(ids)
+  if (key === JSON.stringify(St.S.players[selfUserId]?.order ?? []) || key === sentOrder) return
+  sentOrder = key
+  St.control({type: 'order', ids})
 }
 
 // ---------- Editing a seat's counters from the table ----------
@@ -390,6 +492,9 @@ export function openSeatPanel(id) {
   buildSeatPanel()
   $('seat-overlay').hidden = false
 }
+// Seats whose "Own" cell was added in the panel: by game (a reset starts again) and seat
+const ownShown = new Set()
+const ownKey = id => `${roomCode}:${St.S.game?.id ?? ''}:${id}`
 export function buildSeatPanel() {
   const id = editSeat
   const p = seatRecord(id)
@@ -400,20 +505,45 @@ export function buildSeatPanel() {
   const rot = ((seatRot[i] ?? defaultRot(i, seats.length)) + (tableTurned() ? 90 : 0)) % 360
   const panel = $('seat-panel')
   const side = rot === 90 || rot === 270
-  panel.style.width = side ? '100vh' : '100vw'
-  panel.style.height = side ? '100vw' : '100vh'
+  // (the overlay's size, as seen: see .seat-overlay in style.css)
+  panel.style.width = side ? '100cqh' : '100cqw'
+  panel.style.height = side ? '100cqw' : '100cqh'
   panel.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`
   const oneVsOne = ledger()
   $('seat-panel-name').textContent = p.name
   $('seat-panel-name').style.color = p.color
-  const sources = seats.filter(x => x && x !== id).map(x => [x, seatRecord(x)]).filter(([, r]) => r)
+  // The other seats clockwise from this one, in rows of 2 and 3 (as on a phone)
+  const sources = clockwiseIds(id).map(x => [x, seatRecord(x)]).filter(([, r]) => r)
+  // Damage from its own commander, as on a phone: a link adds an "Own" cell, which stays while it's
+  // above 0 (or for the rest of this game on this table). One more column, or a row of its own
+  // when the others already take rows.
+  const own = ownShown.has(ownKey(id)) || (p.cmd?.[id] ?? []).some(v => v > 0)
+  // Then anyone in the game but not at this table who has hit this seat (another table's seat),
+  // and anyone removed whose damage still counts, a row each
+  const atTable = new Set([id, ...sources.map(([x]) => x)])
+  const elsewhere = Object.entries(p.cmd ?? {}).filter(([x, v]) => !atTable.has(x) && inGame(x) && St.S.players[x].kind !== 'table' && (v ?? []).some(d => d > 0))
+    .map(([x]) => { const q = St.S.players[x]; return [x, {name: q.name, color: q.color, commanders: q.commanders, cmdNames: q.cmdNames ?? []}] })
+  const gone = goneSources(p, atTable)
+  const others = [...elsewhere, ...gone]
+  const shown = [...sources, ...(own ? [[id, {...p, name: 'Own'}]] : []), ...others]
   const grid = $('seat-panel-cmd')
   grid.hidden = oneVsOne
   $('seat-panel-cmd-label').hidden = oneVsOne
-  grid.style.setProperty('--cols', Math.max(1, Math.min(sources.length, 3)))
-  grid.replaceChildren(...sources.map(([src, r]) => {
+  const spans = rowSpans(sources.length)
+  // (with the others in rows already, Own and the players not at this table get rows of their own)
+  const extra = (own ? 1 : 0) + others.length
+  grid.style.setProperty('--cols', spans ? 6 : Math.max(1, sources.length + (extra && sources.length < 3 ? extra : 0)))
+  const add = document.createElement('button')
+  add.type = 'button'
+  add.className = 'cmd-mine-add'
+  add.textContent = '+ from their own commander'
+  add.onclick = () => { ownShown.add(ownKey(id)); buildSeatPanel() }
+  const wide = spans || sources.length >= 3
+  grid.replaceChildren(...shown.map(([src, r], j) => {
     const cell = document.createElement('div')
-    cell.className = 'cmd-cell'
+    cell.className = 'cmd-cell' + (src === id ? ' mine' : '') + (r.gone ? ' gone' : '')
+    if (j >= sources.length) { if (wide) cell.style.gridColumn = '1 / -1' }
+    else if (spans) cell.style.gridColumn = `span ${spans[j]}`
     cell.style.setProperty('--c', r.color)
     const nm = document.createElement('span'); nm.className = 'cmd-cell-name'; nm.textContent = r.name
     cell.append(nm)
@@ -435,7 +565,7 @@ export function buildSeatPanel() {
       cell.append(chip)
     }
     return cell
-  }))
+  }), ...(own ? [] : [add]))
   $('seat-poison-v').textContent = p.poison || 0
   const partners = p.commanders === 2
   for (const k of [0, 1]) {
@@ -469,9 +599,10 @@ for (const k of [0, 1]) {
   $(`seat-tax${k}-undo`).onclick = () => editSeatOp(editSeat, {kind: 'tax', i: k, d: -2})
 }
 $('seat-panel-close').onclick = () => { $('seat-overlay').hidden = true; editSeat = null }
-// The ⚔ button on a seat: delegated, so a redraw between finger down and up can't eat the tap
+// The ⚔ button on a seat, or its commander damage map: delegated, so a redraw between finger down
+// and up can't eat the tap
 export let seatMoreDown = null
-$('seats').addEventListener('pointerdown', e => { seatMoreDown = e.target.closest('.seat-more')?.dataset.id ?? null })
+$('seats').addEventListener('pointerdown', e => { seatMoreDown = e.target.closest('.seat-more, .cmd-map-slot')?.dataset.id ?? null })
 window.addEventListener('pointerup', e => {
   const id = seatMoreDown
   seatMoreDown = null
@@ -496,17 +627,153 @@ export function sizeSeats() {
     inner.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`
     inner.style.setProperty('--fit', Math.min(side ? height : width, side ? width : height) + 'px')
   }
+  placeCmdChips()
 }
-window.addEventListener('resize', () => { if (tableMode) sizeSeats() })
+
+// ---------- Every commander's damage, on each seat ----------
+// Under each seat's life total, a small map of the table: the table's own grid, lined up with the
+// real table (whatever way the seat faces), one cell per place. Its own cell says "me" in its
+// colour; every other player's cell shows the damage their commander has dealt it (partners A·B),
+// in their colour (0 dimmed). The numbers turn back to face the seat's player. Once the seat's
+// player has taken commander damage, in a Commander game (not 1v1, nor while arranging the seats);
+// until then a ⚔ ☠ button sits in its place. Either way tapping it opens the seat's ⚔ ☠ panel, and
+// it takes the place of a worst-damage badge.
+// (while arranging the seats too, so the seats look the same: there it's only to look at, see
+// #seats.arranging in style.css)
+const cmdShown = () => !ledger()
+const fit = inner => parseFloat(inner.style.getPropertyValue('--fit')) || 160 // (the seat's short side)
+function placeCmdChips() {
+  if (!cmdShown()) return
+  const box = $('seats')
+  if (!box.offsetWidth) return
+  const n = seats.length, grid = seatGrid(n), cols = tableGrid(n).cols
+  for (const el of box.querySelectorAll('.seat[data-i]')) {
+    const i = +el.dataset.i, id = seats[i], p = id && seatRecord(id)
+    const inner = el.firstElementChild, tile = inner?.querySelector('.card-tile')
+    if (!p || !tile) continue
+    tile.querySelector('.cmd-map-slot')?.remove()
+    const life = tile.querySelector('.seat-life')
+    if (life) life.style.fontSize = ''
+    const rot = +inner.dataset.rot || 0, side = rot === 90 || rot === 270
+    const w = tile.clientWidth, h = tile.clientHeight
+    // Under the number, as large as leaves the number room: the table's places across and down,
+    // in squarish cells (a little wider than tall, for two-digit numbers), turned with the seat
+    const across = cols + (n >= 3 && n % 2 === 1 && grid.rows === 2 && /minmax\(0, (\.7|1)fr\)$/.test(grid.template) ? 1 : 0)
+    const shape = across * 1.15 / grid.rows
+    const fa = side ? 1 / shape : shape // its width over height as this seat sees it
+    // Poison, once there is any, beside the map in the same row on its right, and ☕ (on a break)
+    // on its left: across, not under it, so the row's height is the map's and the life number and
+    // the map keep their size wherever the seat has the width
+    const POISON_W = .8, BREAK_W = .55 // their widths over the row's height, for the map's size (about "☠ 10", "☕")
+    const pw = (p.poison ? POISON_W : 0) + (p.brk ? BREAK_W : 0)
+    // Until this player has taken commander damage, a ⚔ ☠ button in the map's place, lower than
+    // the map, so the number is larger until there's damage to show
+    // (its own commander's too: an opponent took it and hit them with it; and a removed player's,
+    // which has no place on the map but still counts: the panel lists it)
+    const hasCmd = Object.values(p.cmd ?? {}).some(v => (v ?? []).some(x => x > 0))
+    const BTN_W = 2.2 // the button's width over its height
+    const fh = hasCmd ? Math.max(28, Math.min(h * .46, (w * .7) / fa, (w * .94) / (fa + pw)))
+      : Math.max(28, Math.min(h * .2, fit(inner) * .17, (w * .94) / (BTN_W + pw)))
+    const fw = hasCmd ? fh * fa : fh * BTN_W
+    // A slot the size it takes up on the seat, holding the map turned to line up with the table
+    // (or the ⚔ ☠ button). It is the seat's way into its ⚔ ☠ panel, always in the same place
+    const slot = document.createElement('div'); slot.className = 'cmd-map-slot'
+    slot.dataset.id = id
+    if (!arranging) { slot.setAttribute('role', 'button'); slot.tabIndex = 0 }
+    slot.setAttribute('aria-label', `Commander damage, poison and tax for ${p.name}`)
+    slot.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSeatPanel(id) } }
+    slot.style.height = `${fh}px`
+    // (beside the lower button, a larger share of the row's height, so they read the same)
+    const sideFont = `${Math.min(fh * (hasCmd ? .32 : .55), fit(inner) * .12)}px`
+    if (p.brk) {
+      const br = document.createElement('span'); br.className = 'cmd-break'
+      br.style.fontSize = sideFont
+      br.textContent = '☕'
+      br.setAttribute('aria-label', 'On a break')
+      slot.append(br)
+    }
+    const mapBox = document.createElement('div'); mapBox.className = hasCmd ? 'cmd-map-box' : 'cmd-open'
+    mapBox.style.width = `${fw}px`; mapBox.style.height = `${fh}px`
+    if (!hasCmd) { mapBox.style.fontSize = `${fh * .55}px`; mapBox.textContent = '⚔ ☠' }
+    slot.append(mapBox)
+    if (p.poison) {
+      const pz = document.createElement('span')
+      pz.className = 'cmd-poison' + (p.poison >= POISON_LETHAL ? ' lethal' : p.poison >= POISON_LETHAL - 3 ? ' warn' : '')
+      pz.style.fontSize = sideFont
+      pz.innerHTML = '<i>☠</i>'
+      pz.append(String(p.poison))
+      pz.setAttribute('aria-label', `${p.poison} poison`)
+      slot.append(pz)
+    }
+    const map = document.createElement('div'); map.className = 'cmd-map'
+    map.style.width = `${side ? fh : fw}px`; map.style.height = `${side ? fw : fh}px`
+    map.style.gridTemplateColumns = grid.template
+    map.style.gridTemplateRows = `repeat(${grid.rows}, minmax(0, 1fr))`
+    map.style.transform = `translate(-50%, -50%) rotate(${-rot}deg)`
+    map.style.setProperty('--cell-font', `${Math.min((side ? fh : fw) / Math.max(across, 1), (side ? fw : fh) / grid.rows) * .42}px`)
+    map.setAttribute('role', 'group')
+    map.setAttribute('aria-label', `Commander damage to ${p.name}`)
+    seats.forEach((src, k) => {
+      const cell = document.createElement('span'); cell.className = 'cmd-cell-map'
+      const at = grid.place(k)
+      cell.style.gridColumn = at.col; cell.style.gridRow = at.row
+      const r = src && seatRecord(src)
+      // (its own place: "me", or once its own commander has hit it, that damage)
+      const own = src === id && Array.from({length: r?.commanders === 2 ? 2 : 1}, (_, x) => p.cmd?.[id]?.[x] || 0)
+      if (!r) cell.classList.add('none')
+      else if (own && !own.some(Boolean)) {
+        cell.classList.add('self'); cell.style.setProperty('--c', r.color)
+        const v = document.createElement('b'); v.textContent = 'me'; v.style.transform = `rotate(${rot}deg)`
+        cell.append(v)
+      } else if (own) {
+        cell.classList.add('self', 'hit'); cell.style.setProperty('--c', r.color)
+        if (own.some(v => v >= CMD_LETHAL)) cell.classList.add('lethal')
+        else if (own.some(v => v >= CMD_LETHAL - 6)) cell.classList.add('warn')
+        const v = document.createElement('b'); v.textContent = own.join('·'); v.style.transform = `rotate(${rot}deg)`
+        cell.append(v)
+        cell.dataset.src = id
+        cell.setAttribute('aria-label', `${own.join(' and ')} from their own commander`)
+      }
+      else {
+        const vals = Array.from({length: r.commanders === 2 ? 2 : 1}, (_, x) => p.cmd?.[src]?.[x] || 0)
+        cell.style.setProperty('--c', r.color)
+        if (vals.some(v => v >= CMD_LETHAL)) cell.classList.add('lethal')
+        else if (vals.some(v => v >= CMD_LETHAL - 6)) cell.classList.add('warn')
+        if (!vals.some(Boolean)) cell.classList.add('zero')
+        const v = document.createElement('b'); v.textContent = vals.join('·')
+        v.style.transform = `rotate(${rot}deg)`
+        cell.append(v)
+        cell.dataset.src = src
+        cell.setAttribute('aria-label', `${vals.join(' and ')} from ${r.name}`)
+      }
+      map.append(cell)
+    })
+    if (hasCmd) mapBox.append(map)
+    // (straight after the number, before the break badge)
+    if (life) life.after(slot); else tile.append(slot)
+    // The number no larger than the room left above the map (and the badges) and across the tile
+    if (life) {
+      const badges = tile.querySelector('.seat-badges')?.offsetHeight ?? 0
+      const digits = Math.max(2, String(life.textContent).length)
+      life.style.fontSize = `${Math.max(12, Math.min(fit(inner) * .5, (h - fh - badges - 8) / 1.0, (w * .9) / (digits * .6)))}px`
+      // The faint − and +, and a change's delta, level with the number (it sits above the map)
+      tile.style.setProperty('--life-mid', `${life.offsetTop + life.offsetHeight / 2}px`)
+    }
+  }
+}
+// Sized again whenever the seats' area changes size, whatever changed it. A window resize isn't
+// enough: on Android, entering or leaving full screen moves the system bars, and with them the
+// safe areas the table keeps clear of, and that can reshape the table with no resize event; the
+// seats then kept their old sizes and caught up in steps on later events. (Once a frame at most;
+// sizing the seats' insides never changes the area's own size, so this can't feed itself.)
+let sizing = 0
+const sizeSoon = () => { if (tableMode && !sizing) sizing = requestAnimationFrame(() => { sizing = 0; if (tableMode) sizeSeats() }) }
+window.addEventListener('resize', sizeSoon)
+new ResizeObserver(sizeSoon).observe($('seats'))
 
 $('create-table').onclick = () => startTable(randomCode(), newGameLife)
-$('join-table').onclick = () => {
-  const code = cleanCode($('code').value)
-  // No code yet: the code, once typed, joins as the table display
-  if (code.length !== CODE_LEN) { wantTable(true); $('code').focus(); return }
-  wantTable(false)
-  startTable(code, null, {rejoin: true}) // (pressing Join is choosing to come back, if removed)
-}
+// Join with the toggle on "Table display" (app/lobby.js)
+onJoinTable(code => startTable(code, null, {rejoin: true})) // (pressing Join is choosing to come back, if removed)
 $('t-share').onclick = () => openShare()
 $('t-seats').onclick = () => {
   arranging = !arranging; swapFrom = null; renderTable()
@@ -544,7 +811,7 @@ $('t-odd').onclick = e => {
 $('t-seat-plus').onclick = () => { seatCount = Math.min(8, seats.length + 1); saveTable(); renderTable() }
 // Tap a seat's left/right half (as its player sees it) for −1 / +1; hold for ±5
 bindHold($('seats'), e => {
-  if (arranging || e.target.closest('.seat-more')) return null
+  if (arranging || e.target.closest('.seat-more, .cmd-map-slot')) return null
   const seatEl = e.target.closest('.seat[data-i]')
   const id = seatEl && seats[+seatEl.dataset.i]
   if (!id) return null

@@ -145,6 +145,20 @@ test('too many changes from one phone to one player are refused; repeats cost no
   expect(ops(g, 'ann', [op('ben', -1)], T0 + 1000).acks[0].ok).toBe(true) // refills over time
 })
 
+test("a table's seating keeps only players in the game: phones and its own seats, not another table's", () => {
+  const g = newGame()
+  g.join('tab', 'table', {name: 'Table'})
+  g.join('tab2', 'table', {name: 'Other table'})
+  send(g, 'tab', {type: 'seat', act: 'add', name: 'Seat 1'})
+  send(g, 'tab2', {type: 'seat', act: 'add', name: 'Seat 1'})
+  const seatOf = t => Object.keys(g.players).find(id => g.players[id].kind === 'seat' && g.players[id].table === t)
+  const mine = seatOf('tab'), theirs = seatOf('tab2')
+  send(g, 'tab', {type: 'order', ids: ['ben', mine, 'nobody1', theirs, 'tab2', 'ann']})
+  expect(g.players.tab.order).toEqual(['ben', mine, 'ann'])
+  // (a phone has no seating to set)
+  expect(send(g, 'ann', {type: 'order', id: 'o1', ids: ['ben']}).acks[0]).toMatchObject({ok: false})
+})
+
 test('removing a player hides them until they come back; leaving is for good, with a table\'s seats', () => {
   const g = newGame()
   ops(g, 'ann', [op('ben', -4)])
@@ -197,6 +211,28 @@ test('rolls and picks are made by the server; a pick before any life change is w
   const pick = g.log.at(-1).roll
   expect(pick).toMatchObject({mode: 'opp', asker: 'cat', an: 'Cat', label: 'picked'})
   expect(pick.ids.sort()).toEqual(['ann', 'ben'])
+})
+
+test('a reset picks who goes first, from the players (not the table display); alone, nobody', () => {
+  const g = newGame({players: ['ann', 'ben', 'cat']})
+  g.join('tab', 'table', {name: 'Table'})
+  ops(g, 'ann', [op('ben', -5)])
+  const seen = new Set()
+  for (let k = 0; k < 40; k++) {
+    send(g, 'tab', {type: 'reset', id: `rs${k}`, start: 40}, T0 + k * 10000)
+    // The reset, then the pick: the newest thing in the new game
+    expect(g.log.map(e => e.k)).toEqual(['r', 'x'])
+    const pick = g.log[1].roll
+    expect(pick).toMatchObject({kind: 'pick', mode: 'any', label: 'goes first'})
+    expect(pick.ids.sort()).toEqual(['ann', 'ben', 'cat'])
+    expect(g.game.roll).toBe(g.log[1].n) // so every phone shows it
+    seen.add(pick.id)
+  }
+  expect([...seen].sort()).toEqual(['ann', 'ben', 'cat']) // anyone can be picked
+  // Alone at the table: there's no one to pick between
+  const solo = newGame({players: ['ann']})
+  send(solo, 'ann', {type: 'reset', id: 'r1', start: 40})
+  expect(solo.log.map(e => e.k)).toEqual(['r'])
 })
 
 test('breaks: one call back per break', () => {
@@ -514,6 +550,13 @@ test('a life total typed in lands exactly, even after others changed it; changes
   for (const bad of [op('ann', 1, {set: 10000}), op('ann', 1, {set: 1.5}), op('ann', 1, {set: '5'}), {...op('ann', 1, {set: 5}), kind: 'poison'}])
     expect(ops(g, 'ann', [bad]).acks[0]).toMatchObject({ok: false, why: 'invalid'})
   expect(life(g, 'ann')).toBe(1200)
+  // Only life goes that far in one change: commander damage, poison and tax (only ever by taps)
+  // stay within 200
+  for (const kind of ['cmd', 'poison', 'tax']) {
+    const extra = kind === 'cmd' ? {src: 'ben', i: 0} : kind === 'tax' ? {i: 0} : {}
+    expect(ops(g, 'ben', [{...op('ann', 201), kind, ...extra}]).acks[0]).toMatchObject({ok: false, why: 'invalid'})
+    expect(ops(g, 'ben', [{...op('ann', 200), kind, ...extra}]).acks[0]).toMatchObject({ok: true})
+  }
 })
 
 test('several dice in one roll: one Log line with each die and the total; a bad count is refused', () => {
@@ -534,6 +577,10 @@ test('several dice in one roll: one Log line with each die and the total; a bad 
   expect(Object.keys(roll({type: 'roll', sides: 20})).sort()).toEqual(['kind', 'result', 'sides'])
   expect(Object.keys(roll({type: 'roll', sides: 20, count: 1})).sort()).toEqual(['kind', 'result', 'sides'])
   for (const count of [0, -1, 21, 2.5, '3', true]) expect(roll({type: 'roll', sides: 6, count})).toBe('invalid')
+  // A shorter spin goes with the roll, so every phone spins as long; anything else is left out
+  expect(roll({type: 'roll', sides: 2, spin: 318}).spin).toBe(318)
+  expect(roll({type: 'roll', sides: 6, count: 2, spin: 150}).spin).toBe(150)
+  for (const spin of [650, 149, 1e9, -5, 200.5, '300', null]) expect(roll({type: 'roll', sides: 2, spin}).spin).toBeUndefined()
   // Kept through a reload (a room rebuilt from what it stored), and a phone's copy can't change the total
   const r = reloaded(g).log.at(-1)
   expect(r.roll).toEqual(g.log.at(-1).roll)

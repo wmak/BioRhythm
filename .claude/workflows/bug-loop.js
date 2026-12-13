@@ -175,7 +175,7 @@ Make the smallest change that fixes each bug, matching the surrounding style. Ad
 
   // Test: one agent runs the suite and repairs what the fixes broke.
   const t = await agent(
-    `Run \`npm test\` in /Users/wmak/development/biorhythm. If anything fails, work out whether this round's bug fixes caused it (see \`git diff\`) and fix the app code so the tests pass. If a failure is a known timing flake (it passes on rerun), rerun it to confirm and say so. Report whether the suite passes at the end. ${RULES}`,
+    `Run \`npm test\` in the project folder. If anything fails, work out whether this round's bug fixes caused it (see \`git diff\`) and fix the app code so the tests pass. If a failure is a known timing flake (it passes on rerun), rerun it to confirm and say so. Report whether the suite passes at the end. ${RULES}`,
     { label: `test#${round}`, phase: 'Test', model: 'opus', effort: 'medium', schema: TESTED },
   )
   testRuns.push({ round, ...(t || { passing: false, summary: 'test agent failed' }) })

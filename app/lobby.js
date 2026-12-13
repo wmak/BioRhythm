@@ -119,24 +119,45 @@ export function randomCode() {
 export const cleanCode = s => [...(s || '').toUpperCase()].filter(c => CODE_CHARS.includes(c)).join('').slice(0, CODE_LEN)
 
 // Typing: the dash goes in by itself after the third character. A pasted game link gives its code.
-// The last character typed joins straight away, as a player, or as the table display once
-// "Join as table display" was pressed first (see table.js).
-export let joinAsTable = false
-export function wantTable(on) { joinAsTable = on; $('join-table').classList.toggle('on', on) }
+// The last character typed joins straight away, as whichever the Player | Table display toggle
+// says. The phone remembers the choice (a table phone stays one).
+const JOIN_AS_KEY = 'biorhythm:joinAs'
+export let joinAsTable = store.get(JOIN_AS_KEY, 'player') === 'table'
+export function wantTable(on, remember = true) {
+  joinAsTable = on
+  if (remember) store.set(JOIN_AS_KEY, on ? 'table' : 'player')
+  for (const [id, sel] of [['join-player', !on], ['join-table', on]]) {
+    $(id).classList.toggle('on', sel)
+    $(id).setAttribute('aria-checked', String(sel))
+  }
+  $('join').textContent = on ? 'Join as table display' : 'Join'
+}
+wantTable(joinAsTable, false)
+// Choosing one with the code still to type: the code box, ready for it
+for (const [id, on] of [['join-player', false], ['join-table', true]]) $(id).onclick = () => {
+  wantTable(on)
+  if (cleanCode($('code').value).length !== CODE_LEN) $('code').focus()
+}
+// How the table display joins (app/table.js: it owns starting one). table.js and this module import
+// each other, and table.js may run first: so a hoisted function and a var with no initial value
+// (one would wipe what table.js already set), both ready before this runs.
+var joinTable // eslint-disable-line no-var
+export function onJoinTable(fn) { joinTable = fn }
 $('code').addEventListener('input', e => {
   const raw = e.target.value, link = raw.match(/#([^~\s]*)/)
   const before = cleanCode(e.target.dataset.was ?? '')
   const c = cleanCode(link ? link[1] : raw)
   e.target.value = c.length > 3 ? showCode(c.padEnd(CODE_LEN, ' ')).trimEnd() : c
   e.target.dataset.was = e.target.value
-  if (c.length === CODE_LEN && before !== c) { $('code').blur(); $(joinAsTable ? 'join-table' : 'join').click() }
+  if (c.length === CODE_LEN && before !== c) { $('code').blur(); $('join').click() }
 })
 $('create').onclick = () => startGame(randomCode(), newGameLife, newGameLedger)
 $('join').onclick = () => {
-  wantTable(false)
   const code = cleanCode($('code').value)
   if (code.length !== CODE_LEN) { $('code').focus(); return }
-  startGame(code, null, false, {rejoin: true}) // (pressing Join is choosing to come back, if removed)
+  // (pressing Join is choosing to come back, if removed)
+  if (joinAsTable) joinTable?.(code)
+  else startGame(code, null, false, {rejoin: true})
 }
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click() })
 // Opened from a game link without a name yet: show only the Join card, with that game's code,
@@ -152,6 +173,9 @@ export function lobbyByLink(code) {
   $('join-title').textContent = code ? `Join game ${showCode(code)}` : 'Join'
   if (code) $('code').value = showCode(code)
   if (code) openCard('join')
+  // Someone sent a game link is a player (the toggle is hidden then); the phone's choice is kept,
+  // and back on the home page without a link it's the phone's choice again
+  wantTable(code ? false : store.get(JOIN_AS_KEY, 'player') === 'table', false)
 }
 // The home page's card has two tabs, Join and Create: one panel shows at a time
 export function openCard(which) {

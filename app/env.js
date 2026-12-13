@@ -8,10 +8,15 @@ export const obs = window.obs ?? {log() {}, error() {}, span: (_n, _a, fn) => fn
 // Demo mode: ?demo (player view) or ?demo=table (table display). Loaded only when asked for,
 // so normal games never touch it.
 // The demo's simulated players live in the local demo server (scripts/demo-bots.mjs), so the demo
-// only works on this machine.
-const HERE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+// only works from it: on this machine, or reached from a phone through another address that
+// forwards to it (DEV_SERVER: its pages say so, see DEV_MARK in scripts/demo-server.mjs).
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+const DEV_SERVER = !!document.querySelector('meta[name="biorhythm-dev-server"]')
+const HERE = LOCAL || DEV_SERVER
 export const DEMO = HERE ? new URLSearchParams(location.search).get('demo') : null
 export const demo = DEMO === null ? null : await import('../demo.js')
+// ?debug, here only: a readout of the page's size and the phone's safe areas (app/debug.js)
+if (HERE && new URLSearchParams(location.search).has('debug')) import('./debug.js')
 // Automated tests only (?testroom): test hooks in the server connection (app/serverroom.js) and
 // faster timers. The tests run against the local demo server's copy of the sync server.
 export const testroom = new URLSearchParams(location.search).has('testroom') ? {DEFAULT_SPEED: 10} : null
@@ -34,10 +39,11 @@ export const shortCode = code => (code ?? '').slice(0, 3)
 export const showCode = code => code && code.length === CODE_LEN ? code.slice(0, 3) + '-' + code.slice(3) : code ?? ''
 // The sync server (server/worker.js). A page served from this machine uses the local demo
 // server's copy instead (scripts/demo-server.mjs), and only there can ?sync= point elsewhere:
-// on the real site a link could otherwise send a game to anyone's server.
-const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+// on the real site a link could otherwise send a game to anyone's server. The demo server reached
+// from another address is the same server, through that address (wss when it's https), no ?sync=.
 export const SYNC_URL = LOCAL
   ? new URLSearchParams(location.search).get('sync') || `ws://${location.host}`
+  : DEV_SERVER ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
   : 'wss://biorhythm-sync.dry-hall-a8a7.workers.dev'
 // Pastels: soft on pure black, still distinct as thin outlines and names
 export const COLORS = ['#f9e29c', '#f4a6a6', '#a8e6b0', '#a7c7f9', '#cdb4f6', '#f7b2d9', '#99e2d6', '#f6c89f']

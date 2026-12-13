@@ -62,10 +62,20 @@ for (const [w, h] of [[390, 660], [360, 640]]) {
     await showCmd(page)
     await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(3)
     await expect(page.locator('#me-cmdbox')).toBeVisible()
-    for (const sel of ['#me-extra', '#game']) {
-      const box = await page.locator(sel).evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
-      expect(box.scroll, sel).toBeLessThanOrEqual(box.client)
+    const fits = async () => {
+      for (const sel of ['#me-extra', '#game']) {
+        const box = await page.locator(sel).evaluate(e => ({client: e.clientHeight, scroll: e.scrollHeight}))
+        expect(box.scroll, sel).toBeLessThanOrEqual(box.client)
+      }
     }
+    await fits()
+    // Still with a tile for damage from my own commander: one more on the same row
+    await expect(page.locator('#me-cmdbox .cmd-mine-add')).toBeVisible() // (fits with the link under the tiles)
+    await page.locator('#me-cmdbox .cmd-mine-add').click()
+    await expect(page.locator('#me-cmdbox .cmd-cell')).toHaveCount(4)
+    const tops = await page.locator('#me-cmdbox .cmd-cell').evaluateAll(els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size)
+    expect(tops).toBe(1)
+    await fits()
   })
 }
 

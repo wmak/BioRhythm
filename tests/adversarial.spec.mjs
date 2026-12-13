@@ -80,7 +80,11 @@ test('M1 malformed rolls and picks must not switch off dice', async ({browser}) 
   // What the phone remembers about rolls (per room) is only believable
   const seen = await a.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('biorhythm:shown:')).map(k => JSON.parse(localStorage.getItem(k))))
   expect.soft(seen.length, 'the last roll or pick shown is remembered').toBeGreaterThan(0)
-  for (const v of seen) expect.soft(v, 'nothing absurd saved on the phone').toBeLessThan(1e6)
+  // ({game, n}: the game it was in, and its place in that game's Log)
+  for (const v of seen) {
+    expect.soft(v.n, 'nothing absurd saved on the phone').toBeLessThan(1e6)
+    expect.soft(Number.isInteger(v.game), 'with the game it was in').toBe(true)
+  }
 })
 
 test('M2 one phone flooding the Log must not push everyone else\'s lines out of it', async ({browser}) => {

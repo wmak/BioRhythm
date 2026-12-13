@@ -40,7 +40,7 @@ test('table: stays a table after reload, local seats count, edits go through pho
   await expect(local.locator('.seat-life')).not.toHaveText(String(before))
   // Edit Ann's poison from the table: her phone changes
   const annSeat = t.locator('#seats .seat', {has: t.locator('.seat-name', {hasText: 'Ann'})})
-  await annSeat.locator('.seat-more').click()
+  await annSeat.locator('.cmd-map-slot').click()
   await t.locator('#seat-poison-start').click()
   await expect(a.locator('#poison-v')).toHaveText('1', {timeout: 8000})
   await t.locator('#seat-panel-close').click()
@@ -72,7 +72,7 @@ test('table: a finger tapping ⚔ ☠ opens the panel without pressing what land
   await t.locator('#t-seat-plus').click()
   await t.locator('#t-seats').click()
   await expect(t.locator('#seats .seat')).toHaveCount(5)
-  await t.locator('#seats .seat-more').first().tap()
+  await t.locator('#seats .cmd-map-slot').first().tap()
   await expect(t.locator('#seat-overlay')).toBeVisible()
   await wait(t, 300)
   await expect(t.locator('#seat-poison-v')).toHaveText('0')

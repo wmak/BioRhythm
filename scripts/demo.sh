@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens the BioRhythm 4-player demo on this Mac: three phone-sized windows side by side,
+# Opens the BioRhythm 4-player demo (macOS, Google Chrome): three phone-sized windows side by side,
 # the table display on the left and two players' phones on the right (the other 2 players are
 # simulated). All reload by themselves
 # whenever a file in this folder changes.
