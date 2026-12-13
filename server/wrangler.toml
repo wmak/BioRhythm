@@ -19,3 +19,10 @@ class_name = "Limiter"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room", "Limiter"]
+
+# Usage counts (see RoomCore.note and the Room's count in worker.js): one anonymous row per game
+# made, player joining, reset, and game ended. Query with Analytics Engine's SQL API
+# (scripts/usage.sh).
+[[analytics_engine_datasets]]
+binding = "USAGE"
+dataset = "biorhythm_usage"

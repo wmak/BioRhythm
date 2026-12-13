@@ -232,12 +232,12 @@ test('room rules: a limited network is told how long to wait, but players alread
 const SAVE_MS = 300 // the real room waits 5 s
 // A room with a store that counts writes, and phones that record what they're sent. clock: a
 // {t} the room reads the time from (else the real time). fail(): every write throws while true.
-function bench(saved = {}, {clock, gate, fail = () => false, saveMs = SAVE_MS} = {}) {
+function bench(saved = {}, {clock, gate, fail = () => false, saveMs = SAVE_MS, count} = {}) {
   const data = new Map(Object.entries(saved)), conns = []
   let writes = 0
   const write = () => { if (fail()) throw new Error('out of rows'); writes++ }
   const store = {get: k => data.get(k), put: (k, v) => { write(); data.set(k, structuredClone(v)) }, delete: k => { write(); data.delete(k) }, keys: p => [...data.keys()].filter(k => k.startsWith(p))}
-  const core = new RoomCore({store, conns: () => conns, trustUid: true, saveMs, gate, ...(clock ? {now: () => clock.t} : {})})
+  const core = new RoomCore({store, conns: () => conns, trustUid: true, saveMs, gate, count, ...(clock ? {now: () => clock.t} : {})})
   const phoneConn = async (uid, hello = {}) => {
     const c = {sent: [], closed: null, meta: {}, send: t => c.sent.push(JSON.parse(t)), close: code => { c.closed = code }}
     conns.push(c)
@@ -795,4 +795,27 @@ test('a push has no text and is signed with the app key, which the push service 
   // k is the app's public key (as phones sign up with it), and the signature checks with it
   const pub = await crypto.subtle.importKey('raw', Buffer.from(k, 'base64url'), {name: 'ECDSA', namedCurve: 'P-256'}, false, ['verify'])
   expect(await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, pub, Buffer.from(sig, 'base64url'), new TextEncoder().encode(`${head}.${claims}`))).toBe(true)
+})
+
+test('usage counts: a game made, each player new to it once, resets, and nothing that names anyone', async () => {
+  const events = []
+  const {core, phoneConn} = bench({}, {count: (event, s) => events.push({event, ...s})})
+  const a = await phoneConn('ann', {resume: false, create: true, start: 40})
+  const b = await phoneConn('ben')
+  const t = await phoneConn('tab', {as: 'table'})
+  // Ben's phone waking and reconnecting isn't a new player
+  await phoneConn('ben')
+  await core.message(a, JSON.stringify({type: 'reset', id: 'r1', start: 40}))
+  await tick()
+  expect(events.map(e => [e.event, e.detail])).toEqual([['game', 'new'], ['join', 'phone'], ['join', 'phone'], ['join', 'table'], ['reset', '']])
+  expect(events.at(-1)).toMatchObject({phones: 2, tables: 1, ledger: false})
+  // (only these fields: no code, name, id or address)
+  for (const e of events) expect(Object.keys(e).sort()).toEqual(['detail', 'event', 'ledger', 'minutes', 'phones', 'seats', 'tables'])
+  expect(JSON.stringify(events)).not.toMatch(/"(ann|ben|tab)"/) // (the ids as whole values)
+  // A counter that throws never gets in the game's way
+  const {core: c2, phoneConn: p2} = bench({}, {count: () => { throw new Error('dataset gone') }})
+  const x = await p2('ann', {resume: false, create: true, start: 40})
+  expect(x.sent[0].type).toBe('welcome')
+  core.discard(); c2.discard()
+  void b; void t
 })

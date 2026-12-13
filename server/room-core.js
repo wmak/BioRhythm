@@ -146,8 +146,11 @@ export async function uidOf(secret) {
 }
 
 export class RoomCore {
-  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}, saveMs = SAVE_MS, groupMs = null, push = null}) {
+  constructor({store, conns, code = null, trustUid = false, now = () => Date.now(), gate = {}, saveMs = SAVE_MS, groupMs = null, push = null, count = null}) {
     this.store = store
+    // count(event, summary): usage counts, anonymous (see note). The Worker's writes them to
+    // Cloudflare's Analytics Engine; the local server and the tests leave it out or record them.
+    this.count = count
     // push(endpoint): sends a push with no text to a phone's push service (see Game.call). The
     // Worker's does it for real; the local test server's records it. A failed one is let go.
     this.push = push
@@ -333,6 +336,24 @@ export class RoomCore {
     try { for (const k of this.store.keys('')) this.store.delete(k); return true } catch (err) { console.warn('wipe failed', err?.message); return false }
   }
   exists() { return !!this.meta() }
+  // How many games are played, by whom: one anonymous event at a time (no code, name, id or
+  // address), with the game's shape at that moment. Never gets in the game's way: a failure is let go.
+  // Events: game (made: new or resumed), join (a phone or table display new to the game),
+  // reset, end (the room deleted after a day with nothing happening).
+  note(event, detail = '') {
+    if (!this.count) return
+    try { this.count(event, {detail, ...this.summary()}) } catch (err) { console.warn('count not written', err?.message) }
+  }
+  // The game's shape: players with a phone, table displays, a table's own seats, 1v1 or not, and
+  // its age in minutes: from the room being made to its last activity (not the day it then waits
+  // before it's deleted)
+  summary() {
+    const players = this.g ? Object.values(this.g.players).filter(p => !p.hidden) : []
+    const kinds = k => players.filter(p => (p.kind ?? 'phone') === k).length
+    const meta = this.meta()
+    return {phones: kinds('phone'), tables: kinds('table'), seats: kinds('seat'), ledger: !!this.g?.game?.ledger,
+      minutes: meta?.created ? Math.max(0, Math.round(((meta.active ?? this.now()) - meta.created) / 60000)) : 0}
+  }
   touch() {
     const meta = this.meta()
     if (meta && this.now() - (meta.active ?? 0) > 60000) this.setMeta({...meta, active: this.now()})
@@ -433,6 +454,7 @@ export class RoomCore {
     if (batched) out.store = false
     if (cap && out.store) this.cap(cap).left -= 1
     this.publish(conn, uid, out)
+    if (out.reset && m.type === 'reset') this.note('reset')
     if (out.push && this.push) Promise.resolve().then(() => this.push(out.push)).catch(err => console.warn('push not sent', err?.message))
     if (m.type === 'kick' && out.removed.includes(m.to)) {
       const to = this.online().get(m.to)
@@ -561,6 +583,8 @@ export class RoomCore {
       this.send(conn, {type: 'full'}); conn.close(4413, 'game full'); return
     }
     if (newcomer) this.cap('join').left -= 1
+    // (counted once per player per game: a phone waking and reconnecting isn't a new one)
+    const first = !(meta?.members ?? []).includes(uid)
     // The room's members and last activity: written only when they change (a phone waking up
     // and reconnecting costs nothing to store), and only for a phone that got in
     const members = meta?.members ?? []
@@ -579,6 +603,8 @@ export class RoomCore {
     conn.meta = {...conn.meta, uid}
     if (old && old !== conn) { old.meta = {...old.meta, uid: undefined}; try { old.close(4000, 'replaced') } catch {} }
     this.send(conn, this.welcomeFor(uid))
+    if (made) this.note('game', m.resume ? 'resumed' : 'new')
+    if (first) this.note('join', player.kind ?? 'phone')
     // The others hear of the player, and of anyone joining changed (a table's seats back, or a
     // long-removed player forgotten to make room)
     const players = {[uid]: this.g.view(uid)}

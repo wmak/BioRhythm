@@ -86,6 +86,16 @@ export class Room extends DurableObject {
         const status = await vapidPush(endpoint, {privateJwk: env.VAPID_PRIVATE_KEY, subject})
         if (status >= 300) console.warn('push', status)
       } : null,
+      // Usage counts (see RoomCore.note), to Workers Analytics Engine's dataset biorhythm_usage
+      // (wrangler.toml). One row per event, nothing that names a game or a person:
+      //   index1, blob1 event · blob2 detail (new/resumed, phone/table) · blob3 commander or 1v1
+      //   double1 phones · double2 table displays · double3 table seats · double4 game age, minutes
+      // Without the binding (wrangler dev without it, an older deploy) nothing is counted.
+      count: env.USAGE ? (event, s) => env.USAGE.writeDataPoint({
+        indexes: [event],
+        blobs: [event, s.detail || '', s.ledger ? '1v1' : 'commander'],
+        doubles: [s.phones, s.tables, s.seats, s.minutes],
+      }) : null,
     })
     this.queue = Promise.resolve()
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
@@ -216,6 +226,8 @@ export class Room extends DurableObject {
     this.ensure()
     const open = this.ctx.getWebSockets().filter(ws => (ws.deserializeAttachment() ?? {}).uid || now - ((ws.deserializeAttachment() ?? {}).at ?? 0) < HELLO_MS - 1000)
     if (!open.length && this.core.expired()) {
+      // (counted as it was at the end: how many played it, and for how long)
+      try { if (this.core.exists() && this.core.load()) this.core.note('end') } catch {}
       this.core.discard()
       try { await this.ctx.storage.deleteAll(); this.ready = false } catch (err) { console.warn('room not deleted', err?.message); await this.retryAlarm() }
       return
