@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown, showCmd, answer} from './helpers.mjs'
+import {phone, host, join, table, myLife, card, tapHalf, openCreate, wait, newLogLine, shown, showCmd, answer, openReset} from './helpers.mjs'
 
 // Bug pass, 2026-12-09: rooms nobody started, game links, the table's Log, rolls under clock
 // skew, phones next to a table, and the table's connection page.
@@ -28,16 +28,16 @@ test('a code nobody created gets "no such game", by link, typed, or as a table',
   await expect(a.locator('#game')).toBeHidden()
   await expect(a.locator('#code')).toHaveValue(shown(code))
   expect(new URL(a.url()).hash).toBe('')
-  // Typed, with the dash and in lower case
+  // Typed, with the dash and in lower case (the last character joins by itself)
+  await a.locator('#code-error').evaluate(e => { e.hidden = true })
   await a.locator('#code').fill(shown(code).toLowerCase())
   await expect(a.locator('#code')).toHaveValue(shown(code))
-  await a.locator('#join').click()
   await expect(a.locator('#code-error')).toBeVisible()
   await expect(a.locator('#lobby')).toBeVisible()
   // As a table display
   await t.goto('/?testroom')
-  await t.locator('#code').fill(code)
   await t.locator('#join-table').click()
+  await t.locator('#code').fill(code)
   await expect(t.locator('#code-error')).toHaveText(`No game ${shown(code)}. Check the code, or start a new game.`)
   await expect(t.locator('#table')).toBeHidden()
   // Starting a real game clears the message
@@ -278,4 +278,148 @@ test('a table joining a 1v1 game of two phones keeps it a 1v1', async ({browser}
   await expect(a.locator('#duel')).toBeVisible()
   await expect(b.locator('#duel')).toBeVisible()
   await expect(a.locator('#duel-opp-name')).toHaveText('Bob')
+})
+
+test('a die spins through the same numbers on every phone before the result', async ({browser}) => {
+  // Each phone notes every number the die shows
+  const watch = () => addEventListener('DOMContentLoaded', () => {
+    window.__spin = []
+    new MutationObserver(() => { const t = document.querySelector('#roll-v').textContent; if (t !== '…') window.__spin.push(t) })
+      .observe(document.querySelector('#roll-v'), {childList: true, characterData: true, subtree: true})
+  })
+  const a = await phone(browser, 'Ann', {init: watch}), b = await phone(browser, 'Ben', {init: watch})
+  const code = await host(a)
+  // At real speed, so the spin lasts long enough to show several numbers
+  await a.goto(`/?testroom&speed=1#${code}`)
+  await b.goto(`/?testroom&speed=1#${code}`)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await expect(card(b, 'Ann')).toBeVisible()
+  for (const sides of ['20', '6']) {
+    await a.evaluate(() => { window.__spin = [] })
+    await b.evaluate(() => { window.__spin = [] })
+    await a.locator('#rng-open').click()
+    await a.locator(`#rng-dice [data-sides="${sides}"]`).click()
+    for (const p of [a, b]) await expect(p.locator('#roll-show.done')).toBeVisible()
+    const [sa, sb] = [await a.evaluate(() => window.__spin), await b.evaluate(() => window.__spin)]
+    expect(sa.length).toBeGreaterThan(4)
+    // The same numbers in the same order (a phone that heard later may have shown fewer of them)
+    const n = Math.min(sa.length, sb.length) - 1
+    expect(sb.slice(0, n)).toEqual(sa.slice(0, n))
+    expect(sa.at(-1)).toBe(sb.at(-1)) // and the same result
+    for (const p of [a, b]) await p.locator('#roll-show').click()
+  }
+})
+
+test('dice from the Menu: the sheet stays open with the result in it, each roll spins faster; from the header it closes', async ({browser}) => {
+  // Each phone notes when the die starts and stops spinning
+  const watch = () => addEventListener('DOMContentLoaded', () => {
+    window.__t = []
+    new MutationObserver(() => window.__t.push([performance.now(), document.querySelector('#roll-show').classList.contains('done')]))
+      .observe(document.querySelector('#roll-show'), {attributes: true, attributeFilter: ['class']})
+  })
+  const a = await phone(browser, 'Ann', {init: watch}), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  // Real speed: the spin's length is what's checked (and Ben's overlay stays long enough to see)
+  await a.goto(`/?testroom&speed=1#${code}`)
+  await b.goto(`/?testroom&speed=1#${code}`)
+  await expect(card(a, 'Ben')).toBeVisible()
+  const dones = () => a.evaluate(() => window.__t.filter(x => x[1]).length)
+  await a.locator('#menu').click()
+  await a.locator('#menu-first').click()
+  for (let i = 0; i < 3; i++) {
+    const before = await dones()
+    await a.locator('#rng-dice [data-sides="20"]').click()
+    await expect.poll(dones).toBeGreaterThan(before)
+    await expect(a.locator('#rng-sheet')).toBeVisible()
+    await expect(a.locator('#rng-sheet #roll-show')).toBeVisible()
+    await expect(a.locator('#rng-sheet #roll-what')).toHaveText('d20')
+  }
+  // Ben sees it over his screen as before
+  await expect(b.locator('#roll-show')).toBeVisible()
+  expect(await b.locator('#roll-show').evaluate(e => getComputedStyle(e).position)).toBe('fixed')
+  const spins = await a.evaluate(() => { const s = []; let at = null; for (const [t, done] of window.__t) { if (!done) at = t; else if (at != null) { s.push(t - at); at = null } } return s })
+  expect(spins).toHaveLength(3)
+  expect(spins[1]).toBeLessThan(spins[0] - 80)
+  expect(spins[2]).toBeLessThan(spins[1] - 50)
+  // Closed, the box goes back; from the header's die, a roll closes the sheet and covers the screen
+  await a.locator('#rng-sheet .sheet-x').click()
+  await expect(a.locator('#roll-show')).toBeHidden()
+  await a.locator('#rng-open').click()
+  await a.locator('#rng-dice [data-sides="6"]').click()
+  await expect(a.locator('#rng-sheet')).toBeHidden()
+  await expect(a.locator('#roll-show')).toBeVisible()
+  await expect(a.locator('#roll-what')).toHaveText('d6')
+  expect(await a.locator('#roll-show').evaluate(e => getComputedStyle(e).position)).toBe('fixed')
+})
+
+test('the code box joins by itself once the code is complete, takes a pasted game link, and joins as the table after "Join as table display"', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), c = await phone(browser, 'Cat')
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(a)
+  // Typed one key at a time: nothing happens until the last one
+  await b.goto('/?testroom')
+  await b.locator('#code').pressSequentially(code.slice(0, 5).toLowerCase())
+  await expect(b.locator('#code')).toHaveValue(shown(code).slice(0, 6))
+  await expect(b.locator('#lobby')).toBeVisible()
+  await b.locator('#code').press(code[5])
+  await expect(b.locator('#game')).toBeVisible()
+  await expect(card(a, 'Ben')).toBeVisible()
+  // A game link pasted in
+  await c.goto('/?testroom')
+  await c.locator('#code').fill(`https://example.app/?x=1#${code}`)
+  await expect(c.locator('#game')).toBeVisible()
+  await expect(card(a, 'Cat')).toBeVisible()
+  // "Join as table display" with no code yet: the code then joins as the table
+  await t.goto('/?testroom')
+  await t.locator('#join-table').click()
+  await expect(t.locator('#join-table')).toHaveClass(/\bon\b/)
+  await expect(t.locator('#code')).toBeFocused()
+  await t.locator('#code').pressSequentially(code)
+  await expect(t.locator('#table')).toBeVisible()
+})
+
+test('the table shows the whole code, and a join QR in the middle until the game starts', async ({browser}) => {
+  const a = await phone(browser, 'Ann')
+  const t = await phone(browser, 'Table', {width: 844, height: 390})
+  const code = await host(a)
+  await table(t, code)
+  await expect(t.locator('#t-code')).toHaveText(shown(code))
+  const qr = t.locator('#t-qr')
+  await expect(qr).toBeVisible()
+  await expect(qr).toHaveAttribute('data-url', new RegExp(`#${code}$`))
+  await expect(qr).toContainText(shown(code))
+  // In the middle of the seats
+  const q = await qr.boundingBox(), s = await t.locator('#seats').boundingBox()
+  expect(Math.abs(q.x + q.width / 2 - (s.x + s.width / 2))).toBeLessThan(4)
+  expect(Math.abs(q.y + q.height / 2 - (s.y + s.height / 2))).toBeLessThan(8)
+  // Taps go through it to the seats: the ⚔ ☠ button under its corner opens
+  const under = []
+  for (const more of await t.locator('.seat-more').all()) {
+    const m = await more.boundingBox()
+    if (m.x < q.x + q.width && q.x < m.x + m.width && m.y < q.y + q.height && q.y < m.y + m.height) under.push(m)
+  }
+  expect(under.length, 'a ⚔ ☠ button partly under the QR').toBeGreaterThan(0)
+  const m = under[0]
+  await t.mouse.click(Math.max(m.x, q.x) + 3, Math.max(m.y, q.y) + 3)
+  await expect(t.locator('#seat-overlay')).toBeVisible()
+  await t.locator('#seat-overlay .sheet-x').click()
+  await expect(t.locator('#seat-overlay')).toBeHidden()
+  // Not while arranging seats
+  await t.locator('#t-seats').click()
+  await expect(qr).toHaveCount(0)
+  await t.locator('#t-seats').click()
+  await expect(qr).toBeVisible()
+  // The first life change starts the game: gone, on the table and after it reloads
+  await tapHalf(a.locator('#tap-minus'), 'left')
+  await expect(t.locator('.seat-life').first()).toHaveText('19')
+  await expect(qr).toHaveCount(0)
+  await t.reload()
+  await expect(t.locator('#table')).toBeVisible()
+  await expect(t.locator('.seat-life').first()).toHaveText('19')
+  await expect(qr).toHaveCount(0)
+  // A reset is a new game: back until the next change
+  await openReset(a)
+  await a.locator('#reset').click()
+  await expect(t.locator('.seat-life').first()).toHaveText('20')
+  await expect(qr).toBeVisible()
 })

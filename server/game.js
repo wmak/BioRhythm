@@ -40,7 +40,7 @@
 //   old: a line from a phone's copy of the game before it came back. Read only: its counters
 //   aren't known, so nothing can go back to it.
 //   An event is undone (greyed out in the Log) when a later revert went back past it.
-import {LIFE_HI, LIFE_LO, MAX_D, applyChange, clamp, countersOf, validChange} from './rules.js'
+import {LIFE_HI, LIFE_LO, MAX_D, ROLL_DICE_MAX, applyChange, clamp, countersOf, validChange} from './rules.js'
 
 export const GROUP_MS = 2500 // quick taps on one counter by one person join one Log line
 export const LOG_MAX = 3000 // events kept per game; older ones fold into the floor
@@ -117,7 +117,12 @@ function cleanRoll(r) {
   if (r.kind === 'die') {
     const sides = Number.isInteger(r.sides) && r.sides >= 2 && r.sides <= 100 ? r.sides : null
     if (!sides) return null
-    return {kind: 'die', sides, result: sides === 2 ? (r.result === 'Heads' ? 'Heads' : 'Tails') : num(r.result, 1, sides, 1)}
+    const face = x => sides === 2 ? (x === 'Heads' ? 'Heads' : 'Tails') : num(x, 1, sides, 1)
+    const count = Number.isInteger(r.count) && r.count >= 2 && r.count <= ROLL_DICE_MAX ? r.count : 1
+    if (count === 1) return {kind: 'die', sides, result: face(r.result)}
+    if (!Array.isArray(r.results) || r.results.length !== count) return null
+    const results = r.results.map(face)
+    return {kind: 'die', sides, count, results, result: sides === 2 ? results.filter(x => x === 'Heads').length : results.reduce((a, b) => a + b, 0)}
   }
   if (r.kind === 'pick') {
     return {kind: 'pick', mode: r.mode === 'opp' ? 'opp' : 'any', id: okId(r.id) ? r.id : '', name: cleanText(r.name),
@@ -582,9 +587,13 @@ export class Game {
   // Stored before anyone hears the result (out.store), like a reset.
   roll(uid, msg, now, out) {
     const sides = Number.isInteger(msg.sides) && msg.sides >= 2 && msg.sides <= 100 ? msg.sides : null
-    if (!sides) return 'invalid'
-    const r = rand(sides)
-    const roll = {kind: 'die', sides, result: sides === 2 ? (r ? 'Heads' : 'Tails') : 1 + r}
+    // Several at once (count): one roll, the result their total (for coins, how many came up Heads)
+    const count = msg.count ?? 1
+    if (!sides || !Number.isInteger(count) || count < 1 || count > ROLL_DICE_MAX) return 'invalid'
+    const one = () => { const r = rand(sides); return sides === 2 ? (r ? 'Heads' : 'Tails') : 1 + r }
+    const results = Array.from({length: count}, one)
+    const roll = count === 1 ? {kind: 'die', sides, result: results[0]}
+      : {kind: 'die', sides, count, results, result: sides === 2 ? results.filter(x => x === 'Heads').length : results.reduce((a, b) => a + b, 0)}
     this.logRoll(uid, roll, now, out)
     return true
   }

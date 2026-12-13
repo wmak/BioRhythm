@@ -39,3 +39,5 @@ export function validChange(op) {
 }
 export const countersOf = p => ({life: p.life, cmd: p.cmd || {}, poison: p.poison || 0, tax: p.tax || [0, 0]})
 export const applyChange = (p, op) => validChange(op) ? CHANGES[kindOf(op)](countersOf(p), op) : countersOf(p)
+// Dice in one roll at most (a roll of several is one message, one Log line)
+export const ROLL_DICE_MAX = 20

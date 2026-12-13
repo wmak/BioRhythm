@@ -100,6 +100,7 @@ button.danger { background: transparent; color: var(--danger); border-color: var
 .seg { display: flex; gap: 8px; }
 .seg button { flex: 1; font-size: 20px; font-weight: 700; }
 .seg button.on { border-color: var(--accent); color: var(--accent); }
+#join-table.on { border-color: var(--accent); color: var(--accent); }
 .seg.toggles button { font-size: 17px; white-space: nowrap; }
 
 /* ---------- Game ---------- */
@@ -351,7 +352,7 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 #table .bar .chip { flex: none; }
 .arrange-hint { margin: 0 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .seats {
-  flex: 1; min-height: 0; display: grid; gap: 8px; padding: 0 8px 8px;
+  position: relative; flex: 1; min-height: 0; display: grid; gap: 8px; padding: 0 8px 8px;
   grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
   grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr));
 }
@@ -740,6 +741,9 @@ body.poison-on .poison-start { display: none; }
 #table .bar .seat-count[hidden] { display: none; }
 #table .bar .seat-count button { min-height: 32px; width: 32px; padding: 0; font-size: 18px; }
 #table .bar .seat-count .text-btn { width: auto; padding: 0 8px; font-size: 12px; }
+#table .bar .t-odd { gap: 4px; margin-left: 6px; }
+#table .bar .t-odd[hidden] { display: none; }
+#table .bar .t-odd button { width: auto; min-height: 32px; padding: 0 10px; font-size: 13px; font-weight: 700; }
 .arrange-toast {
   position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20; pointer-events: none;
   background: #000; border: 1px solid var(--line); border-radius: var(--btn-radius, 8px); padding: 6px 12px;
@@ -760,9 +764,21 @@ body.poison-on .poison-start { display: none; }
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
 }
 .roll-what { color: var(--muted); font-size: 18px; letter-spacing: .06em; }
-.roll-v { font-size: min(34vw, 30vh); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; color: var(--muted); }
+.roll-v { font-size: min(34vw, 30vh, 140vw / var(--chars, 3)); max-width: calc(100vw - 24px); overflow-wrap: anywhere; text-align: center; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; color: var(--muted); }
 .roll-show.done .roll-v { color: var(--text); animation: first-pop .3s ease-out; }
 .roll-by { color: var(--muted); font-size: 15px; }
+.roll-dice { color: var(--text); font-size: 18px; font-weight: 700; text-align: center; max-width: calc(100vw - 32px); overflow-wrap: anywhere; }
+.roll-show.inline .roll-dice { font-size: 15px; max-width: 100%; }
+.rng-roll-label { display: flex; align-items: center; justify-content: space-between; }
+.rng-count { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 17px; }
+.rng-count b { min-width: 2ch; text-align: center; }
+.rng-count button { min-height: 40px; width: 44px; padding: 0; font-size: 22px; border-radius: var(--btn-radius-sm, 10px); }
+/* The same box inside the dice sheet (opened from the Menu): the newest result, above the dice */
+.roll-show.inline { position: static; inset: auto; z-index: auto; background: #000; border: 1px solid var(--line);
+  border-radius: 14px; min-height: 168px; padding: 10px; margin-bottom: 4px; gap: 2px; }
+.roll-show.inline .roll-v { font-size: min(96px, 26vw, 120vw / var(--chars, 3)); max-width: 100%; }
+.roll-show.inline .roll-what { font-size: 15px; }
+.roll-show.inline .roll-by { font-size: 14px; }
 .hist-row.prev { opacity: .55; }
 .rng-who { display: flex; flex-direction: column; gap: 8px; }
 .rng-who-list { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -830,12 +846,23 @@ body.poison-on .poison-start { display: none; }
 }
 .art-search-x[hidden] { display: none; }
 #look-sheet.searching { padding-bottom: 100dvh; }
-#look-sheet.searching .art-results { max-height: var(--search-room, none); overflow-y: auto; overscroll-behavior: contain; }
+/* While typing, what's above the boxes is hidden (they sit just under the ✕, app/art.js liftSearch) */
+#look-sheet.searching > h2, #look-sheet.searching > .field:not(:has(#art-slots)),
+#look-sheet.searching .field:has(#art-slots) > span, #look-sheet.searching #partners-look { visibility: hidden; }
+/* Suggestions: one panel floating over the sheet under the boxes, nothing below moves */
+.art-slots { position: relative; }
+.art-results:not(:empty) {
+  position: absolute; left: 0; right: 0; top: var(--list-top, 60px); z-index: 5;
+  max-height: var(--search-room, 50vh); overflow-y: auto; overscroll-behavior: contain;
+  background: #19181b; border: 1px solid #333; border-radius: 14px; padding: 4px 0; box-shadow: 0 16px 40px rgba(0,0,0,.7);
+}
 .art-only { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .art-only input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
-.art-results { display: flex; flex-direction: column; gap: 4px; }
-.art-result { text-align: left; min-height: 40px; padding: 8px 12px; font-size: 15px; background: #000; }
-.art-results .hint { margin: 4px 2px; font-size: 13px; }
+.art-results { display: flex; flex-direction: column; }
+.art-result { text-align: left; min-height: 48px; padding: 12px 16px; font-size: 16px; background: none; border: 0; border-radius: 0; }
+.art-result + .art-result { border-top: 1px solid #2a292c; }
+.art-result b { color: var(--accent); font-weight: 700; }
+.art-results .hint { margin: 0; padding: 12px 16px; font-size: 14px; }
 .art-pick { min-height: 90px; }
 .art-credit { font-size: 12px; color: var(--muted); }
 .art-pick:not(.has) { font-size: 14px; color: var(--muted); }
@@ -1213,4 +1240,17 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 .ask-text { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .ask-text[hidden], .ask input[hidden] { display: none; }
 .ask-btns { display: flex; gap: 8px; margin-top: 4px; }
+.ask-field { display: flex; gap: 8px; }
+.ask-field[hidden], #ask-sign[hidden] { display: none; }
+.ask-field input { flex: 1 1 auto; min-width: 0; }
+#ask-sign { flex: none; width: 56px; font-size: 22px; font-weight: 700; padding: 0; }
 .ask-btns button { flex: 1 1 0; min-height: 48px; }
+
+/* The join QR code in the middle of the table, until the game starts */
+#t-qr {
+  position: absolute; left: 50%; top: calc(50% - 4px); transform: translate(-50%, -50%); z-index: 5; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; padding: 8px 8px 6px;
+  background: #fff; color: #000; border: 4px solid #000; border-radius: 14px;
+  font-size: 15px; font-weight: 800; letter-spacing: 1px;
+}
+#t-qr svg { display: block; width: clamp(96px, 32vmin, 200px); height: auto; aspect-ratio: 1; }

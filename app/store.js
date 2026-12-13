@@ -232,7 +232,7 @@ function acks(list) {
 // and when it goes again (ms from now), or null
 export function heldBack() {
   const c = ctls.findLast(c => c.st === 'new' && c.busy && (c.wait ?? 0) > Date.now())
-  return c ? {type: c.msg.type, sides: c.msg.sides, inMs: c.wait - Date.now()} : null
+  return c ? {type: c.msg.type, sides: c.msg.sides, count: c.msg.count ?? 1, inMs: c.wait - Date.now()} : null
 }
 
 // ---------- My changes ----------

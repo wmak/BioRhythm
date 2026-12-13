@@ -132,9 +132,9 @@ test('a player removed while asleep who answers Not now stays out until they pre
   await expect(b.locator('#lobby')).toBeVisible()
   await wait(b, 5000)
   await expect(card(a, 'Ben')).toHaveCount(0)
-  // Pressing Join is choosing to come back: no question, and his total is kept
+  // Typing the code (it joins by itself, as pressing Join) is choosing to come back: no question,
+  // and his total is kept
   await b.locator('#code').fill(code)
-  await b.locator('#join').click()
   await expect(b.locator('#game')).toBeVisible()
   await expect(b.locator('#ask-sheet')).toBeHidden()
   await expect(myLife(b)).toHaveText('19')

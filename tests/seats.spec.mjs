@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {phone, openCreate, join, tapHalf, showCmd} from './helpers.mjs'
+import {phone, openCreate, join, tapHalf, showCmd, track} from './helpers.mjs'
 
 // The table's own seats (for players without a phone) and the phones that join
 
@@ -97,4 +97,59 @@ test('table: seats used before a reset are never handed to a phone that joins af
   await expect.poll(() => names(t)).toBe('Seat 1,Seat 2,Seat 3,Seat 4,Ann')
   await t.waitForTimeout(800)
   expect(await names(t)).toBe('Seat 1,Seat 2,Seat 3,Seat 4,Ann')
+})
+
+test('table: an odd number of seats puts one at the end of the table, or stretches the short row; the choice is kept', async ({browser}) => {
+  // A phone lying on the table (touch): seats face their sides of it
+  const t = await (await track(await browser.newContext({viewport: {width: 844, height: 390}, hasTouch: true, isMobile: true, reducedMotion: 'reduce'}))).newPage()
+  t.on('pageerror', err => { throw err })
+  await newTable(t)
+  await t.locator('#t-seats').tap()
+  await expect(t.locator('#t-odd')).toBeHidden() // 4 seats: nothing to choose
+  await t.locator('#t-seat-minus').tap()
+  await expect(t.locator('#seats .seat')).toHaveCount(3)
+  await expect(t.locator('#t-odd')).toBeVisible()
+  await expect(t.locator('#t-odd [data-odd="end"]')).toHaveClass(/\bon\b/)
+  const box = await t.locator('#seats').boundingBox()
+  const seat = i => t.locator(`#seats .seat[data-i="${i}"]`)
+  // (seats are redrawn on every update: ask again if one was replaced while being measured)
+  const at = async i => { for (;;) { const b = await seat(i).boundingBox().catch(() => null); if (b) return b; await t.waitForTimeout(50) } }
+  // End (the default): two seats down the left, facing each other, and the third across both rows on the right, facing in
+  let [s0, s1, s2] = [await at(0), await at(1), await at(2)]
+  expect(s2.height).toBeGreaterThan(box.height * .75)
+  expect(s2.x).toBeGreaterThan(s0.x + s0.width)
+  expect(Math.abs(s0.x - s1.x)).toBeLessThan(2)
+  expect(s1.y).toBeGreaterThan(s0.y + s0.height)
+  await expect(seat(0).locator('.seat-inner')).toHaveAttribute('data-rot', '180')
+  await expect(seat(1).locator('.seat-inner')).toHaveAttribute('data-rot', '0')
+  await expect(seat(2).locator('.seat-inner')).toHaveAttribute('data-rot', '270')
+  // Its + is its player's right: the top of the screen
+  await t.locator('#t-seats').tap()
+  await t.touchscreen.tap(s2.x + s2.width / 2, s2.y + 30)
+  await expect(seat(2).locator('.seat-life')).toHaveText('41')
+  // Rows: the bottom seat runs the width of the table
+  await t.locator('#t-seats').tap()
+  await t.locator('#t-odd [data-odd="rows"]').tap()
+  await expect(t.locator('#t-odd [data-odd="rows"]')).toHaveClass(/\bon\b/)
+  ;[s0, s1, s2] = [await at(0), await at(1), await at(2)]
+  expect(s2.width).toBeGreaterThan(box.width - 40)
+  expect(Math.abs(s0.y - s1.y)).toBeLessThan(2)
+  expect(s2.y).toBeGreaterThan(s0.y + s0.height)
+  await expect(seat(2).locator('.seat-inner')).toHaveAttribute('data-rot', '0')
+  // Kept through a reload
+  await t.reload()
+  await expect(t.locator('#table')).toBeVisible()
+  await expect.poll(async () => (await at(2)).width).toBeGreaterThan(box.width - 40)
+  // 5 seats, End: two by two and one at the end
+  await t.locator('#t-seats').tap()
+  await t.locator('#t-odd [data-odd="end"]').tap()
+  await t.locator('#t-seat-plus').tap()
+  await t.locator('#t-seat-plus').tap()
+  await expect(t.locator('#seats .seat')).toHaveCount(5)
+  const s4 = await at(4)
+  expect(s4.height).toBeGreaterThan(box.height * .75)
+  expect(s4.x).toBeGreaterThan((await at(1)).x + (await at(1)).width)
+  // No gaps: the seats fill the table
+  const area = (await Promise.all([0, 1, 2, 3, 4].map(at))).reduce((a, b) => a + b.width * b.height, 0)
+  expect(area / (box.width * box.height)).toBeGreaterThan(0.85)
 })

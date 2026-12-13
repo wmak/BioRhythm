@@ -29,7 +29,7 @@
 //          back from seed (this phone's copy) if it has expired.
 //          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
 //   ops {ops: [{id, to, kind, d, set?, src?, i?, base, tt}]} changes to anyone's counters
-//   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides} · pick {mode, asker?}
+//   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides, count?} · pick {mode, asker?}
 //   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
 //   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
 //   connection of its own. The player (with a table's seats) leaves as with leave; the answer is
@@ -105,7 +105,12 @@ export const ROW_CHARS = 256 * 1024
 // player can join at the start, then one a minute, so fresh secrets can't write rows without end.
 // Saved with the game's state (written by those saves anyway), so a room waking from hibernation
 // carries on where it was rather than starting with a full burst.
-export const CAPS = {rewind: {burst: 3, everyMs: 10000}, dice: {burst: 6, everyMs: 10000}, join: {burst: PLAYERS_MAX, everyMs: 60000}}
+// dice: rolls and picks stored before anyone hears of them. Past those, rolls and picks still go,
+// up to one a second (rolls: a burst of 6 at most, then one a second), saved with the next batch
+// instead: someone rolling a lot isn't kept waiting, and costs no rows of their own. The price: a
+// room that restarts within a batch of one of those may roll it again, differently (rare: a
+// restart is a deploy or a crash). Several dice in one roll are one roll.
+export const CAPS = {rewind: {burst: 3, everyMs: 10000}, dice: {burst: 6, everyMs: 10000}, rolls: {burst: 6, everyMs: 1000}, join: {burst: PLAYERS_MAX, everyMs: 60000}}
 const CAP_OF = {reset: 'rewind', revert: 'rewind', restore: 'rewind', roll: 'dice', pick: 'dice'}
 const ID_RE = /^[\w.-]{1,40}$/
 const strip = e => { const {s, ...rest} = e; return rest }
@@ -408,17 +413,23 @@ export class RoomCore {
     // Too many saves of their own lately (see CAPS), or the room's rows spent (see ROWS: a save
     // stored first writes everything waiting, however many rows): not now (a resend of one
     // already carried out is still answered as one)
-    const cap = CAP_OF[m.type]
-    if (cap && !this.g.done(uid, m.id) && (this.cap(cap).left < 1 || this.rowsLeft() < 1)) {
+    const cap = CAP_OF[m.type], fresh = cap && !this.g.done(uid, m.id)
+    // A roll or pick past the stored-first ones (see CAPS): saved with the next batch
+    let batched = false
+    if (fresh && cap === 'dice' && this.cap('rolls').left >= 1) batched = this.cap(cap).left < 1 || this.rowsLeft() < 1
+    else if (fresh && (cap === 'dice' || this.cap(cap).left < 1 || this.rowsLeft() < 1)) {
       const out = Game.out()
       // (with when it would be let in, so the phone can say so and send it again then)
-      const retryMs = Math.ceil(Math.max((1 - this.cap(cap).left) * CAPS[cap].everyMs, (1 - this.rowsLeft()) * 60000 / (ROWS.perMin * SAVE_MS / this.saveMs), 0))
+      const retryMs = cap === 'dice' ? Math.ceil((1 - this.cap('rolls').left) * CAPS.rolls.everyMs)
+        : Math.ceil(Math.max((1 - this.cap(cap).left) * CAPS[cap].everyMs, (1 - this.rowsLeft()) * 60000 / (ROWS.perMin * SAVE_MS / this.saveMs), 0))
       if (okId(m.id)) out.acks.push({id: m.id, ok: false, why: 'busy', retryMs})
       this.publish(conn, uid, out)
       return
     }
     const out = this.g.apply(uid, m, this.now())
     if (out.error) console.warn('game error', out.error?.message)
+    if (fresh && cap === 'dice' && out.log.some(e => e.k === 'x')) this.cap('rolls').left -= 1
+    if (batched) out.store = false
     if (cap && out.store) this.cap(cap).left -= 1
     this.publish(conn, uid, out)
     if (out.push && this.push) Promise.resolve().then(() => this.push(out.push)).catch(err => console.warn('push not sent', err?.message))

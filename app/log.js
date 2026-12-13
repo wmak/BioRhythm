@@ -20,6 +20,9 @@ function cmdFrom(e) {
 export function rollText(e) {
   const r = e.roll ?? {}
   const by = nameOf(e.by, e.bn)
+  if (r.kind === 'die' && r.count > 1) return r.sides === 2
+    ? `${by} flipped ${r.count} coins: ${r.result} Heads, ${r.count - r.result} Tails`
+    : `${by} rolled ${r.count}d${r.sides}: ${r.result} (${r.results.join(' + ')})`
   if (r.kind === 'die') return `${by} ${r.sides === 2 ? 'flipped a coin' : 'rolled d' + r.sides}: ${r.result}`
   const name = nameOf(r.id, r.name)
   return r.mode === 'opp' ? `Random opponent for ${nameOf(r.asker, r.an)}: ${name}` : `${by} picked a random player: ${name}`

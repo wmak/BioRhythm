@@ -515,3 +515,26 @@ test('a life total typed in lands exactly, even after others changed it; changes
     expect(ops(g, 'ann', [bad]).acks[0]).toMatchObject({ok: false, why: 'invalid'})
   expect(life(g, 'ann')).toBe(1200)
 })
+
+test('several dice in one roll: one Log line with each die and the total; a bad count is refused', () => {
+  const g = newGame()
+  const roll = msg => { const out = send(g, 'ann', {id: 'm' + Math.random(), ...msg}); return out.acks[0].ok ? out.log.at(-1).roll : out.acks[0].why }
+  for (let k = 0; k < 50; k++) {
+    const r = roll({type: 'roll', sides: 6, count: 3})
+    expect(r.count).toBe(3)
+    expect(r.results).toHaveLength(3)
+    for (const v of r.results) expect(v >= 1 && v <= 6 && Number.isInteger(v)).toBe(true)
+    expect(r.result).toBe(r.results.reduce((a, b) => a + b, 0))
+  }
+  const coins = roll({type: 'roll', sides: 2, count: 5})
+  expect(coins.results).toHaveLength(5)
+  for (const v of coins.results) expect(['Heads', 'Tails']).toContain(v)
+  expect(coins.result).toBe(coins.results.filter(v => v === 'Heads').length)
+  // One die: as before, no count or list
+  expect(Object.keys(roll({type: 'roll', sides: 20})).sort()).toEqual(['kind', 'result', 'sides'])
+  expect(Object.keys(roll({type: 'roll', sides: 20, count: 1})).sort()).toEqual(['kind', 'result', 'sides'])
+  for (const count of [0, -1, 21, 2.5, '3', true]) expect(roll({type: 'roll', sides: 6, count})).toBe('invalid')
+  // Kept through a reload (a room rebuilt from what it stored), and a phone's copy can't change the total
+  const r = reloaded(g).log.at(-1)
+  expect(r.roll).toEqual(g.log.at(-1).roll)
+})

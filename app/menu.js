@@ -210,7 +210,7 @@ $('menu-set-life').onclick = async () => {
   $('menu-sheet').close()
   let text = '', value = String(me?.life ?? '')
   for (;;) {
-    const v = await ask({title: 'Set life total', text, ok: 'Set', value, inputMode: 'numeric'})
+    const v = await ask({title: 'Set life total', text, ok: 'Set', value, inputMode: 'numeric', sign: true})
     if (v === null || !me) return
     const n = Number(v.trim().replace('−', '-'))
     if (v.trim() && Number.isInteger(n) && n >= -999 && n <= 9999) { setMyLife(n); return }

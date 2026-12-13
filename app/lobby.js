@@ -118,10 +118,22 @@ export function randomCode() {
 // an old link gets a clear "no such game" rather than nothing.
 export const cleanCode = s => [...(s || '').toUpperCase()].filter(c => CODE_CHARS.includes(c)).join('').slice(0, CODE_LEN)
 
-// Typing: the dash goes in by itself after the third character
-$('code').addEventListener('input', e => { const c = cleanCode(e.target.value); e.target.value = c.length > 3 ? showCode(c.padEnd(CODE_LEN, ' ')).trimEnd() : c })
+// Typing: the dash goes in by itself after the third character. A pasted game link gives its code.
+// The last character typed joins straight away, as a player, or as the table display once
+// "Join as table display" was pressed first (see table.js).
+export let joinAsTable = false
+export function wantTable(on) { joinAsTable = on; $('join-table').classList.toggle('on', on) }
+$('code').addEventListener('input', e => {
+  const raw = e.target.value, link = raw.match(/#([^~\s]*)/)
+  const before = cleanCode(e.target.dataset.was ?? '')
+  const c = cleanCode(link ? link[1] : raw)
+  e.target.value = c.length > 3 ? showCode(c.padEnd(CODE_LEN, ' ')).trimEnd() : c
+  e.target.dataset.was = e.target.value
+  if (c.length === CODE_LEN && before !== c) { $('code').blur(); $(joinAsTable ? 'join-table' : 'join').click() }
+})
 $('create').onclick = () => startGame(randomCode(), newGameLife, newGameLedger)
 $('join').onclick = () => {
+  wantTable(false)
   const code = cleanCode($('code').value)
   if (code.length !== CODE_LEN) { $('code').focus(); return }
   startGame(code, null, false, {rejoin: true}) // (pressing Join is choosing to come back, if removed)

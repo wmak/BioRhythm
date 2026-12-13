@@ -2,20 +2,58 @@
 // The server rolls and picks (server/game.js), so everyone sees the same result; each phone shows
 // a roll or pick it hasn't shown yet, if it's recent.
 import {$, cleanColor, ms, store} from './env.js'
+import {ROLL_DICE_MAX} from '../server/rules.js'
 import {allPlayers, allTableSeats} from './peers.js'
 import * as St from './store.js'
 import {me, roomCode, selfUserId} from './sync.js'
 import {seats, tableMode} from './table.js'
 
 export const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n
-export function openRng() {
+// Opened from the Menu, the sheet stays open while rolling: each result shows in it (the same box
+// that otherwise covers the screen), and each roll while it's open spins faster than the last, so
+// someone rolling a lot doesn't wait. From the header's die, a roll closes it as before.
+let rngStay = false, rngRolls = 0
+const rollHome = {parent: $('roll-show').parentNode, next: $('roll-show').nextSibling}
+export function openRng(stay = false) {
   $('menu-sheet').close()
   $('rng-who').hidden = true
+  rngStay = stay
+  rngRolls = 0
+  const box = $('roll-show')
+  if (stay) {
+    clearTimeout(showRoll.timer)
+    box.hidden = true
+    box.classList.add('inline')
+    $('rng-sheet').insertBefore(box, $('rng-dice').previousElementSibling)
+  }
   $('rng-sheet').showModal()
 }
+$('rng-sheet').addEventListener('close', () => {
+  const box = $('roll-show')
+  if (!box.classList.contains('inline')) return
+  rngStay = false
+  box.classList.remove('inline')
+  box.hidden = true
+  rollHome.parent.insertBefore(box, rollHome.next)
+})
+// How long a die spins: shorter for each roll made while the sheet stays open
+const spinMs = () => rngStay ? Math.max(150, Math.round(650 * .7 ** Math.max(0, rngRolls - 1))) : 650
+// How many dice (or coins) a roll is: chosen in the sheet, kept while the app is open
+let rngCount = 1
+const rollName = (sides, count = 1) => sides === 2 ? (count > 1 ? `${count} coins` : 'Coin') : `${count > 1 ? count : ''}d${sides}`
+function paintCount() {
+  $('rng-count').textContent = rngCount
+  $('rng-count-minus').disabled = rngCount <= 1
+  $('rng-count-plus').disabled = rngCount >= ROLL_DICE_MAX
+  for (const b of document.querySelectorAll('#rng-dice button[data-sides]')) b.querySelector('span').textContent = rollName(+b.dataset.sides, rngCount)
+}
+$('rng-count-minus').onclick = () => { rngCount = Math.max(1, rngCount - 1); paintCount() }
+$('rng-count-plus').onclick = () => { rngCount = Math.min(ROLL_DICE_MAX, rngCount + 1); paintCount() }
+paintCount()
 export function rollDie(sides) {
-  St.control({type: 'roll', sides})
-  $('rng-sheet').close()
+  St.control({type: 'roll', sides, ...(rngCount > 1 ? {count: rngCount} : {})})
+  if (rngStay) rngRolls++
+  else $('rng-sheet').close()
   showWait()
 }
 // Everyone at the table, including me and the table's own seats (players without a phone)
@@ -31,8 +69,8 @@ export function pickPlayer(mode, asker) {
   $('rng-sheet').close()
   showWait()
 }
-// Too many rolls (or resets, reverts) at once: the server lets in one every few seconds, and my
-// phone sends it again then. Said on screen, with how long, rather than nothing happening (a
+// Too many rolls (or resets, reverts) at once: the server lets in rolls one a second (resets one
+// every few seconds), and my phone sends it again then. Said on screen, with how long, rather than nothing happening (a
 // press meanwhile is the same roll, the die chosen last).
 const WAIT_WHAT = {reset: 'New game', revert: 'Going back', restore: 'Undo new game', pick: 'Random player'}
 function showWait() {
@@ -40,8 +78,9 @@ function showWait() {
   if (!w) return
   const box = $('roll-show')
   clearInterval(showRoll.spin); clearTimeout(showRoll.stop); clearTimeout(showRoll.timer); clearInterval(showWait.tick)
-  $('roll-what').textContent = w.type === 'roll' ? (w.sides === 2 ? 'Coin' : `d${w.sides}`) : WAIT_WHAT[w.type] ?? ''
-  $('roll-v').textContent = '…'
+  $('roll-what').textContent = w.type === 'roll' ? rollName(w.sides, w.count) : WAIT_WHAT[w.type] ?? ''
+  setRollV('…')
+  $('roll-dice').hidden = true
   box.hidden = false
   box.classList.remove('done')
   box.dataset.wait = '1'
@@ -100,30 +139,70 @@ export function showNews() {
   if (r.kind === 'pick') {
     showFirst({id: r.id, ids: Array.isArray(r.ids) ? r.ids : [], label: r.label, mode: r.mode, asker: name(r.asker) || r.an,
       name: name(r.id) || r.name, color: cleanColor(St.S.players[r.id]?.color), by, at})
-  } else showRoll({sides: r.sides, result: r.result, by})
+  } else showRoll({sides: r.sides, count: r.count ?? 1, results: r.results, result: r.result, by, seed: `${St.S.game?.run ?? ''}:${n}`})
+}
+// The big result, smaller the longer it is (a coin's "Heads", a player's name) so it fits across
+function setRollV(text) {
+  const v = $('roll-v')
+  v.textContent = text
+  v.style.setProperty('--chars', Math.max(3, String(text).length))
+}
+// The numbers a die shows while it spins, the same on every phone: drawn from the roll's place
+// in this game's Log (mulberry32, seeded by a hash of it). Never the same number twice running.
+export function spinValues(seed, sides, count = 10) {
+  let h = 2166136261
+  for (const ch of seed) h = Math.imul(h ^ ch.charCodeAt(0), 16777619)
+  const next = () => {
+    h = h + 0x6D2B79F5 | 0
+    let t = Math.imul(h ^ h >>> 15, 1 | h)
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+    return ((t ^ t >>> 14) >>> 0) / 4294967296
+  }
+  const out = []
+  while (out.length < count) {
+    const v = 1 + Math.floor(next() * sides)
+    if (v !== out.at(-1) || sides < 2) out.push(v)
+  }
+  return out
 }
 export function showRoll(roll) {
-  const box = $('roll-show'), v = $('roll-v')
+  const box = $('roll-show')
   delete box.dataset.wait
-  $('roll-what').textContent = roll.sides === 2 ? 'Coin' : `d${roll.sides}`
+  const count = roll.count ?? 1, coin = roll.sides === 2
+  $('roll-what').textContent = rollName(roll.sides, count)
   $('roll-by').textContent = roll.by
+  $('roll-dice').hidden = true
   box.hidden = false
   box.classList.remove('done')
   let k = 0
+  // Several: the total spins (for coins, how many Heads), between the lowest and highest it can be
+  const low = coin ? 0 : count, high = coin ? count : count * roll.sides
+  const spin = count > 1 ? spinValues(roll.seed ?? String(rand(1e9)), high - low + 1).map(v => v - 1 + low) : spinValues(roll.seed ?? String(rand(1e9)), roll.sides)
+  const shown = v => count > 1 && coin ? `${v} Heads` : v
   clearInterval(showRoll.spin); clearTimeout(showRoll.timer)
   showRoll.spin = setInterval(() => {
-    v.textContent = roll.sides === 2 ? (k++ % 2 ? 'Heads' : 'Tails') : 1 + rand(roll.sides)
+    setRollV(coin && count === 1 ? (k % 2 ? 'Heads' : 'Tails') : shown(spin[k % spin.length]))
+    k++
   }, 70)
   clearTimeout(showRoll.stop)
   showRoll.stop = setTimeout(() => {
     clearInterval(showRoll.spin)
-    v.textContent = roll.result
+    setRollV(shown(roll.result))
+    // Each die (each coin) under the total
+    if (count > 1 && Array.isArray(roll.results)) {
+      $('roll-dice').textContent = roll.results.join(coin ? ' · ' : ' + ')
+      $('roll-dice').hidden = false
+    }
     box.classList.add('done')
     navigator.vibrate?.(30)
-  }, ms(650))
-  showRoll.timer = setTimeout(() => { box.hidden = true }, ms(3200))
+  }, ms(spinMs()))
+  // In the sheet it stays until the next roll; over the screen it goes by itself
+  if (!box.classList.contains('inline')) showRoll.timer = setTimeout(() => { box.hidden = true }, ms(3200))
 }
-$('roll-show').onclick = () => { $('roll-show').hidden = true; delete $('roll-show').dataset.wait }
+$('roll-show').onclick = () => {
+  if ($('roll-show').classList.contains('inline')) return
+  $('roll-show').hidden = true; delete $('roll-show').dataset.wait
+}
 for (const b of document.querySelectorAll('#rng-dice button[data-sides]')) b.onclick = () => rollDie(+b.dataset.sides)
 // On a phone the asker is me, so it picks straight away; only the table asks "Who's asking?"
 $('rng-opp').onclick = () => tableMode ? openWho() : pickPlayer('opp', {id: selfUserId, name: me?.name})
@@ -162,7 +241,8 @@ export function showFirst(first) {
     const box = $('roll-show')
     delete box.dataset.wait
     $('roll-what').textContent = first.mode === 'opp' ? `Random opponent for ${first.asker}` : 'Random player'
-    $('roll-v').textContent = first.name
+    setRollV(first.name)
+    $('roll-dice').hidden = true
     $('roll-v').style.color = first.color || ''
     $('roll-by').textContent = first.label === 'goes first' ? 'goes first' : `picked by ${first.by}`
     box.hidden = false; box.classList.add('done')
@@ -195,4 +275,4 @@ export function showFirst(first) {
   }
   next()
 }
-$('menu-first').onclick = () => openRng()
+$('menu-first').onclick = () => openRng(true)

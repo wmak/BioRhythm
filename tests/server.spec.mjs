@@ -388,6 +388,36 @@ test('room costs: phones new to a game are let in only so fast, and its players 
   core.discard()
 })
 
+test('room costs: past the rolls stored first, rolls still go at one a second, saved with the next batch', async () => {
+  const clock = {t: 1e12}
+  const {core, data, phoneConn, writes} = bench({}, {clock})
+  const a = await phoneConn('ann', {create: true})
+  const ack = id => a.sent.flatMap(m => m.ack ?? []).find(x => x.id === id)
+  for (let i = 0; i < CAPS.dice.burst; i++) { clock.t += 10; await core.message(a, JSON.stringify({type: 'roll', id: 'd' + i, sides: 6})) }
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  // Every second another one, for a minute: each heard at once; written on its own only as the
+  // stored-first ones come back (one every CAPS.dice.everyMs), the rest wait for the batch
+  const w0 = writes()
+  for (let i = 0; i < 60; i++) {
+    clock.t += 1000
+    await core.message(a, JSON.stringify({type: 'roll', id: 'r' + i, sides: 6, ...(i % 2 ? {count: 3} : {})}))
+    expect(ack('r' + i)).toEqual({id: 'r' + i, ok: true})
+  }
+  const storedFirst = 60000 / CAPS.dice.everyMs
+  expect(writes() - w0).toBeLessThanOrEqual(2 * storedFirst + 3) // (and maybe one batch: far from 2 rows a roll)
+  // Faster than that: not now, with when
+  clock.t += 100
+  await core.message(a, JSON.stringify({type: 'roll', id: 'fast', sides: 6}))
+  expect(ack('fast')).toEqual({id: 'fast', ok: false, why: 'busy', retryMs: expect.any(Number)})
+  expect(ack('fast').retryMs).toBeLessThanOrEqual(CAPS.rolls.everyMs)
+  // Saved together with the next batch: every roll is in the stored Log
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  expect(writes() - w0).toBeLessThanOrEqual(2 * storedFirst + 6)
+  const rolls = [...data.keys()].filter(k => k.startsWith('log:')).flatMap(k => typeof data.get(k) === 'string' ? JSON.parse(data.get(k)) : data.get(k)).filter(e => e.k === 'x')
+  expect(rolls).toHaveLength(CAPS.dice.burst + 60)
+  core.discard()
+})
+
 test('room costs: the limits on rolls and resets carry on after the room restarts (hibernation)', async () => {
   const clock = {t: 1e12}
   const {core, data, phoneConn} = bench({}, {clock})
@@ -395,11 +425,21 @@ test('room costs: the limits on rolls and resets carry on after the room restart
   for (let i = 0; i < CAPS.dice.burst; i++) { clock.t += 10; await core.message(a, JSON.stringify({type: 'roll', id: 'd' + i, sides: 6})) }
   core.discard(true)
   // The room is built again from what it stored, as a Durable Object waking up is
-  const {core: woke, phoneConn: again} = bench(Object.fromEntries(data), {clock})
-  clock.t += 1000
+  const {core: woke, data: wokeData, phoneConn: again, writes} = bench(Object.fromEntries(data), {clock})
+  // Within the second: past the rolls a second too (CAPS.rolls), so not now
+  clock.t += 100
   const b = await again('ann')
   await woke.message(b, JSON.stringify({type: 'roll', id: 'late', sides: 6}))
   expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toEqual({id: 'late', ok: false, why: 'busy', retryMs: expect.any(Number)})
+  // A second later it goes, but with the next batch: the stored-first ones (CAPS.dice) are still spent
+  clock.t += 1000
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  const w0 = writes()
+  await woke.message(b, JSON.stringify({type: 'roll', id: 'later', sides: 6}))
+  expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'later')).toEqual({id: 'later', ok: true})
+  expect(writes()).toBe(w0)
+  await new Promise(r => setTimeout(r, SAVE_MS + 100))
+  expect(wokeData.get('state').game.roll).toBe(woke.g.game.roll)
   woke.discard()
 })
 
@@ -416,7 +456,8 @@ test("room costs: the room's rows carry on after the room restarts (hibernation)
   const {core: woke, phoneConn: again} = bench(Object.fromEntries(data), {clock})
   clock.t += 1000
   const b = await again('ann')
-  await woke.message(b, JSON.stringify({type: 'roll', id: 'late', sides: 6}))
+  // (a reset: stored first, it needs rows; a roll past them would go with the next batch)
+  await woke.message(b, JSON.stringify({type: 'reset', id: 'late'}))
   expect(b.sent.flatMap(m => m.ack ?? []).find(x => x.id === 'late')).toMatchObject({ok: false, why: 'busy'})
   expect(woke.rowsLeft()).toBeLessThan(0)
   woke.discard()

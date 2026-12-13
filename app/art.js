@@ -83,9 +83,11 @@ export function renderArtSlots() {
   }))
 }
 
-// On a phone the keyboard covers the bottom half of the screen, where the suggestions would be:
-// while the search box has focus, scroll the sheet so the box is at the top (with room added at
-// the bottom so it can scroll that far), and again whenever the keyboard changes the view.
+// On a phone the keyboard covers the bottom half of the screen. While a search box has focus,
+// the sheet scrolls so the boxes sit just under its ✕ (what's above them is hidden meanwhile, so
+// nothing sits under the ✕; extra room at the bottom lets it scroll that far), and the
+// suggestions float over the sheet from under the boxes down to the keyboard. Again whenever the
+// keyboard changes the view.
 let lifted = null, dropTimer = null
 function liftSearch(search) {
   clearTimeout(dropTimer)
@@ -94,12 +96,12 @@ function liftSearch(search) {
   sheet.classList.add('searching')
   requestAnimationFrame(() => {
     if (lifted !== search) return
-    // Just under the sheet's ✕, which stays at the top of the screen
     const under = sheet.querySelector('.sheet-x')?.getBoundingClientRect().bottom ?? sheet.getBoundingClientRect().top
-    sheet.scrollTop += search.getBoundingClientRect().top - under - 10
-    // The suggestions get the space between the box and the keyboard, and scroll within it
-    const room = (window.visualViewport?.height ?? innerHeight) - search.getBoundingClientRect().bottom - 12
+    sheet.scrollTop += search.getBoundingClientRect().top - under - 8
+    const box = search.getBoundingClientRect()
+    const room = (window.visualViewport?.height ?? innerHeight) - box.bottom - 12
     sheet.style.setProperty('--search-room', Math.max(120, room) + 'px')
+    $('art-slots').style.setProperty('--list-top', box.bottom - $('art-slots').getBoundingClientRect().top + 6 + 'px')
   })
 }
 function dropSearch() {
@@ -197,7 +199,28 @@ export async function fillArtUrls() {
 // every Scryfall call for 30s with no retry loop. Only the typed text is sent.
 export const SCRYFALL = 'https://api.scryfall.com'
 export const SF_DAY = 24 * 60 * 60 * 1000
-export const sfCache = new Map(Object.entries(store.get('biorhythm:sfCache', {})).filter(([, v]) => Date.now() - (v.at ?? 0) < SF_DAY))
+// Only the fields the app reads are kept of a card (a search answer is up to 175 whole cards,
+// hundreds of KB), and the kept cache is held under SF_CACHE_BYTES of localStorage, oldest
+// dropped first, so it can't crowd out the game's own saves
+const SF_CACHE_BYTES = 300 * 1024
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]))
+const slimImages = o => o.image_uris ? {...pick(o, ['artist', 'illustration_id']), image_uris: pick(o.image_uris, ['art_crop'])} : pick(o, ['artist', 'illustration_id'])
+const slimCard = c => ({
+  ...pick(c, ['object', 'name', 'image_status', 'promo', 'digital', 'set_type', 'promo_types', 'frame_effects', 'prints_search_uri']),
+  ...slimImages(c),
+  ...(Array.isArray(c.card_faces) ? {card_faces: c.card_faces.slice(0, 1).map(slimImages)} : {}),
+})
+const slimSf = d => d?.object === 'card' ? slimCard(d)
+  : d?.object === 'list' && Array.isArray(d.data) ? {object: 'list', data: d.data.map(x => x?.object === 'card' ? slimCard(x) : x)}
+  : d
+export const sfCache = new Map(Object.entries(store.get('biorhythm:sfCache', {}))
+  .filter(([, v]) => Date.now() - (v.at ?? 0) < SF_DAY).map(([k, v]) => [k, {at: v.at, data: slimSf(v.data)}]))
+function saveSfCache() {
+  let kept = [...sfCache].slice(-150)
+  while (kept.length > 1 && JSON.stringify(kept).length > SF_CACHE_BYTES) kept = kept.slice(1)
+  store.set('biorhythm:sfCache', Object.fromEntries(kept))
+}
+saveSfCache() // (a cache saved before slimming shrinks at once)
 export let sfLast = 0, sfChain = Promise.resolve(), sfTimer = null, sfAbort = null, sfPausedUntil = 0
 export class SfBusy extends Error {}
 export function sfFetch(path, signal) {
@@ -215,9 +238,9 @@ export function sfFetch(path, signal) {
     catch (err) { if (err.name !== 'AbortError') sfPausedUntil = Date.now() + 30000; throw err.name === 'AbortError' ? err : new SfBusy() }
     if (res.status === 429 || res.status >= 500) { sfPausedUntil = Date.now() + 30000; throw new SfBusy() }
     if (!res.ok) throw new Error('Scryfall ' + res.status)
-    const data = await res.json()
+    const data = slimSf(await res.json())
     sfCache.set(path, {at: Date.now(), data})
-    store.set('biorhythm:sfCache', Object.fromEntries([...sfCache].slice(-150)))
+    saveSfCache()
     return data
   })
   sfChain = run.catch(() => {})
@@ -257,7 +280,14 @@ export function suggestCards(q, list, onPick) {
       list.replaceChildren(...names.slice(0, 8).map(name => {
         const b = document.createElement('button')
         b.className = 'art-result'
-        b.textContent = name
+        // What was typed, picked out in the name
+        const at = name.toLowerCase().indexOf(q.toLowerCase())
+        if (at < 0) b.textContent = name
+        else {
+          const hit = document.createElement('b')
+          hit.textContent = name.slice(at, at + q.length)
+          b.append(name.slice(0, at), hit, name.slice(at + q.length))
+        }
         b.onclick = () => onPick(name)
         return b
       }))

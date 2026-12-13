@@ -1,19 +1,20 @@
 // The table display: a phone in the middle of the table showing every seat. Its own seats (people
 // without a phone) are players in the server's game like any other, so any phone can change them
 // and they stay when the table sleeps; the table only keeps where each seat sits and faces.
+import qrcode from '../vendor/qrcode.js'
 import {renderArtStrip} from './art.js'
 import {applyFirstMarks, firstMark, openRng} from './dice.js'
 import {ask} from './ask.js'
-import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, demo, ms, shortCode, store, touchRoom} from './env.js'
+import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, CODE_LEN, demo, ms, showCode, store, touchRoom} from './env.js'
 import {bindHold, tileTap} from './input.js'
-import {cleanCode, lobbyByLink, randomCode} from './lobby.js'
+import {cleanCode, lobbyByLink, randomCode, wantTable} from './lobby.js'
 import {renderHistory} from './log.js'
 import {openReset, openShare} from './menu.js'
 import {allPlayers, artOf, cmdLabel, onlineUsers, tableSeatsOf} from './peers.js'
 import {updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import * as St from './store.js'
-import {closeRoom, keepAwake, networkDown, openRoom, releaseWake, room, roomCode, selfUserId, sendAdjust, sendOp, setRoomCode} from './sync.js'
+import {closeRoom, keepAwake, networkDown, openRoom, releaseWake, room, roomCode, roomUrl, selfUserId, sendAdjust, sendOp, setRoomCode} from './sync.js'
 
 // ---------- Table display ----------
 // A phone that sits in the middle of the table: hosts the game, shows every player's life,
@@ -41,7 +42,7 @@ export const onDesktop = () => matchMedia('(hover: hover) and (pointer: fine)').
 export const layoutKey = () => `biorhythm:layout:${roomCode}`
 export const saveTable = () => {
   touchRoom(roomCode) // this game is in use: keep its saved data (see forgetOldRooms)
-  return store.set(layoutKey(), {seats, rot: seatRot, seatCount, used: [...used].filter(id => seats.includes(id))})
+  return store.set(layoutKey(), {seats, rot: seatRot, seatCount, odd: oddLayout, used: [...used].filter(id => seats.includes(id))})
 }
 export const tableStart = () => St.S.game?.start ?? DEFAULT_LIFE
 const ledger = () => !!St.S.game?.ledger
@@ -86,6 +87,7 @@ export function startTable(code, startLife, {rejoin = false} = {}) {
   seats = Array.isArray(saved.seats) ? saved.seats.map(x => typeof x === 'string' ? x : null) : []
   seatRot = saved.rot ?? {}
   seatCount = saved.seatCount ?? (demo ? 0 : null)
+  oddLayout = saved.odd === 'rows' ? 'rows' : 'end'
   used = new Set(Array.isArray(saved.used) ? saved.used : [])
   screen.orientation?.lock?.('landscape').catch(() => {})
   // A game this table started that the server hasn't made yet (reloaded before it answered): start it again
@@ -95,7 +97,7 @@ export function startTable(code, startLife, {rejoin = false} = {}) {
   $('lobby').hidden = true
   $('game').hidden = true
   $('table').hidden = false
-  $('t-code').textContent = shortCode(code)
+  $('t-code').textContent = showCode(code)
   $('t-code').dataset.code = code
   renderTable()
   keepAwake()
@@ -133,9 +135,27 @@ export async function leaveTable({leave = true, forget = true} = {}) {
 // Default facing: top row faces away (180°), bottom row faces you, middle rows face the sides.
 // On a computer the screen stands up in front of everyone, so all seats face the same way.
 export const tableGrid = n => ({cols: n <= 2 ? 1 : Math.ceil(n / 2), rows: n <= 2 ? Math.max(n, 1) : 2})
+// An odd number of seats (3 or more): 'end', one seat across both rows at the right-hand end of
+// the table, facing in; or 'rows', the shorter row's seats stretched to fill it. Chosen in Seats.
+export let oddLayout = 'end'
+const endSeat = n => n >= 3 && n % 2 === 1 && oddLayout === 'end'
+// The grid's columns, and where place i goes in it ('' for the next free cell)
+export function seatGrid(n) {
+  const {cols, rows} = tableGrid(n)
+  const even = {template: `repeat(${cols}, minmax(0, 1fr))`, rows, place: () => ({col: '', row: ''})}
+  if (n < 3 || n % 2 === 0) return even
+  const top = Math.ceil(n / 2), bot = n - top
+  if (!endSeat(n)) return {template: `repeat(${top * bot}, minmax(0, 1fr))`, rows, place: i => ({col: `span ${i < top ? bot : top}`, row: ''})}
+  const side = (n - 1) / 2
+  return {
+    template: `repeat(${side}, minmax(0, 1fr)) minmax(0, ${n === 3 ? .7 : 1}fr)`, rows, // as wide as the others, but for 3 (half the table)
+    place: i => i === n - 1 ? {col: `${side + 1}`, row: '1 / 3'} : {col: `${i % side + 1}`, row: `${i < side ? 1 : 2}`},
+  }
+}
 export function defaultRot(i, n) {
   if (onDesktop()) return 0
   if (tableLandscape) {
+    if (endSeat(n)) return i === n - 1 ? 270 : i < (n - 1) / 2 ? 180 : 0
     const {cols, rows} = tableGrid(n)
     return Math.floor(i / cols) === 0 && rows > 1 ? 180 : 0
   }
@@ -188,6 +208,20 @@ export function syncSeats(ids) {
   }
 }
 
+
+// The join link as an SVG QR code, made once per game
+let qrSvg = {url: '', svg: ''}
+function joinQr(code) {
+  const url = roomUrl(code)
+  if (qrSvg.url !== url) {
+    const qr = qrcode(0, 'M')
+    qr.addData(url)
+    qr.make()
+    qrSvg = {url, svg: qr.createSvgTag({cellSize: 4, margin: 2, scalable: true})}
+  }
+  return qrSvg.svg
+}
+
 export function renderTable() {
   if (!tableMode || !room) return
   const phones = allPlayers()
@@ -213,9 +247,11 @@ export function renderTable() {
 
   const n = seats.length
   const box = $('seats')
-  const grid = tableGrid(n)
-  box.style.setProperty('--cols', grid.cols)
+  const grid = seatGrid(n)
+  box.style.gridTemplateColumns = grid.template
   box.style.setProperty('--rows', grid.rows)
+  $('t-odd').hidden = !(arranging && n >= 3 && n % 2 === 1)
+  for (const b of $('t-odd').children) b.classList.toggle('on', b.dataset.odd === oddLayout)
   $('table').classList.toggle('landscape', tableLandscape)
   box.classList.toggle('arranging', arranging)
   box.replaceChildren(...seats.map((id, i) => {
@@ -223,6 +259,9 @@ export function renderTable() {
     const seat = document.createElement('div')
     seat.className = 'seat' + (swapFrom === i ? ' picked' : '') + (p ? '' : ' empty') + (p?.local ? ' own-seat' : '')
     seat.dataset.i = i
+    const at = grid.place(i)
+    seat.style.gridColumn = at.col
+    seat.style.gridRow = at.row
     if (p) seat.style.setProperty('--c', p.color)
     const inner = document.createElement('div')
     inner.className = 'seat-inner'
@@ -316,6 +355,19 @@ export function renderTable() {
     }
     return seat
   }))
+  // The QR code to join by, in the middle until the game starts: the first change to anyone's
+  // counters (a roll for who goes first doesn't count; a reset brings it back). Not while
+  // arranging, nor before the server has made the game. Taps go through it to the seats under it.
+  const started = St.S.log.slice(Math.max(0, St.S.log.findLastIndex(e => e.k === 'r'))).some(e => ['l', 'c', 'p', 't'].includes(e.k))
+  if (!started && !arranging && (room?.isReady?.() ?? true)) {
+    const q = document.createElement('div')
+    q.id = 't-qr'
+    q.dataset.url = roomUrl(roomCode)
+    q.innerHTML = joinQr(roomCode)
+    const c = document.createElement('span'); c.textContent = showCode(roomCode)
+    q.append(c)
+    box.append(q)
+  }
   updatePoisonFlag()
   sizeSeats()
   if (editSeat && !$('seat-overlay').hidden) buildSeatPanel()
@@ -450,7 +502,9 @@ window.addEventListener('resize', () => { if (tableMode) sizeSeats() })
 $('create-table').onclick = () => startTable(randomCode(), newGameLife)
 $('join-table').onclick = () => {
   const code = cleanCode($('code').value)
-  if (code.length !== CODE_LEN) { $('code').focus(); return }
+  // No code yet: the code, once typed, joins as the table display
+  if (code.length !== CODE_LEN) { wantTable(true); $('code').focus(); return }
+  wantTable(false)
   startTable(code, null, {rejoin: true}) // (pressing Join is choosing to come back, if removed)
 }
 $('t-share').onclick = () => openShare()
@@ -476,6 +530,16 @@ $('t-seat-minus').onclick = () => {
   seatRot = Object.fromEntries(Object.entries(seatRot).filter(([i]) => +i !== k).map(([i, r]) => [+i > k ? +i - 1 : +i, r]))
   seatCount = Math.max(1, seats.length)
   saveTable(); renderTable()
+}
+// The layout for an odd number of seats: the seats' default facings change with it, so turns
+// made for the other one go
+$('t-odd').onclick = e => {
+  const b = e.target.closest('button[data-odd]')
+  if (!b || b.dataset.odd === oddLayout) return
+  oddLayout = b.dataset.odd
+  seatRot = {}
+  saveTable()
+  renderTable()
 }
 $('t-seat-plus').onclick = () => { seatCount = Math.min(8, seats.length + 1); saveTable(); renderTable() }
 // Tap a seat's left/right half (as its player sees it) for −1 / +1; hold for ±5
