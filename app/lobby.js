@@ -3,7 +3,8 @@ import {renderArtSlots} from './art.js'
 import {$, CODE_CHARS, CODE_LEN, COLORS, MORE_COLORS, cleanText, key, showCode, store} from './env.js'
 import {bindSeg} from './input.js'
 import {myArt, myColor, myCommanders, myName, newGameLedger, newGameLife, setMyColor, setMyCommanders, setMyName, setNewGameLedger, setNewGameLife} from './prefs.js'
-import {me, publish, redraw, startGame} from './sync.js'
+import * as St from './store.js'
+import {me, publish, redraw, selfUserId, startGame} from './sync.js'
 
 // ---------- Lobby ----------
 // The name is typed on the home page, or in Name & commander (also during a game): the two boxes stay
@@ -19,7 +20,10 @@ export function setName(typed, from) {
 }
 export function sendName() {
   clearTimeout(nameTimer); nameTimer = null
-  if (!me || !myName || me.name === myName) return // (an empty box keeps the name I had)
+  // (against the name I last sent, still on its way, or else the one the game has for me: my
+  // panel shows the typed one at once, see refreshMe)
+  const sent = St.pending(m => m.type === 'profile').at(-1)?.profile?.name ?? St.S.players[selfUserId]?.name
+  if (!me || !myName || sent === myName) return // (an empty box keeps the name I had)
   me.name = myName
   publish()
   redraw()

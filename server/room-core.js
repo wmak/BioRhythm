@@ -204,7 +204,7 @@ export class RoomCore {
     this.firstSaved = log[0]?.n ?? null
     if (st.caps && typeof st.caps === 'object') this.caps = st.caps
     if (!this.rowBudget && Number.isFinite(st.rows?.left) && Number.isFinite(st.rows?.at)) this.rowBudget = {left: st.rows.left, at: st.rows.at}
-    this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {}, push: st.push ?? {},
+    this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {}, no: st.no && typeof st.no === 'object' && !Array.isArray(st.no) ? st.no : {}, push: st.push ?? {},
       prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched})
     if (this.groupMs) this.g.groupMs = this.groupMs
     return this.g
@@ -294,7 +294,7 @@ export class RoomCore {
         // (written last, with the rows this save spends already taken from the budget, so a room
         // waking from hibernation doesn't start with a full one, see ROWS)
         const rows = {left: this.rowsLeft() - writes.size - 1, at: this.now()}
-        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, push: s.push ?? {}, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
+        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, no: s.no ?? {}, push: s.push ?? {}, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
           prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
       }
       const run = () => { for (const [k, w] of writes) { if (w) this.store.put(k, w.value, w.text); else this.store.delete(k) } }
@@ -635,7 +635,8 @@ export class RoomCore {
     this.publish(null, uid, this.g.apply(uid, {type: 'leave', ...(okId(m.leaveId) ? {id: m.leaveId} : {}), ...(Array.isArray(m.ops) ? {ops: m.ops} : {})}, this.now()))
     // Still in the game on another connection (another tab): that one's out too
     const other = this.online().get(uid)
-    if (other && other !== conn) this.later(() => { other.close(1000, 'left'); this.closed(other) })
+    // (told so first: a close alone is a dropped connection to a phone, which joins again)
+    if (other && other !== conn) { this.send(other, {type: 'youleft'}); this.later(() => { other.close(1000, 'left'); this.closed(other) }) }
     done()
   }
 

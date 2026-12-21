@@ -136,6 +136,7 @@ export function receive(m) {
     // A reload is usually a reset or restore; one that brings a different run of the game (the
     // room was rebuilt from a newer phone's copy) is like a fresh welcome for what it has of mine
     const rebuilt = m.type === 'reload' && !m.ack && S.game?.run && m.game?.run !== S.game.run
+    const was = S.game // (the game as this phone had it: its copy, after a reload of the page)
     S.game = m.game; S.players = m.players ?? {}; S.log = Array.isArray(m.log) ? m.log : []
     S.self = m.self; S.offset = m.now - Date.now(); S.welcomed = true; welcomedAt = Date.now()
     if (m.type === 'welcome') ls.del(newKey(S.code)) // made: from now on it's joined
@@ -157,6 +158,23 @@ export function receive(m) {
       // Controls the server doesn't have go again, first (a repeat is answered without running
       // again). They never landed, so one done in the moment can expire as one never sent.
       for (const c of ctls) if (mine.has(c.id) || kept(c)) c.st = 'acked'; else { c.st = 'new'; c.went = false }
+      // The game came back from a copy (a new run): my changes still waiting were made in the game
+      // that copy holds, which they're not in, so they go into the new run rather than being
+      // dropped as made before its start. Only ones that never went: one that went may have landed
+      // before the room was lost, and be in the copy it came back from (sent again, it would count twice).
+      // And only if the copy's Log (its old lines) shows no reset, revert or restore after the one
+      // the change was made after: one made in a game someone reset meanwhile is dropped as before
+      // (as it is when the copy's lines don't reach back that far, or the copy isn't of the run this
+      // phone was in, numbered otherwise: game.from, from a server new enough to say)
+      // And only while nothing has reset or reverted the game since it came back: its rewind is still
+      // its first line (back), and its old lines are the copy's (not a reset's earlier game, p).
+      const back = S.log.find(e => e?.back && !e.old && !e.p)
+      if (was?.run && m.game?.run && m.game.run !== was.run && m.game.from === was.run && Number.isInteger(m.game.rewind) && back?.n === m.game.rewind) {
+        const old = S.log.filter(e => e?.old && !e.p && Number.isInteger(e.n))
+        const from = Math.min(...old.map(e => e.n))
+        const still = base => from <= base && !old.some(e => e.n > base && ['r', 'v', 'rs'].includes(e.k))
+        for (const o of outbox) if (o.st !== 'acked' && !o.sent && Number.isInteger(o.base) && o.base >= (was.rewind ?? 0) && still(o.base)) o.base = m.game.rewind
+      }
     }
     if (m.ack) acks(m.ack)
     // Changes made before a reset or revert that hasn't reached them: the server will refuse them
@@ -282,6 +300,9 @@ function merge() {
       continue
     }
     open.set(k, canTake(o) ? o : null)
+    // A life total typed in is also where commander damage to that player stops adding up: the
+    // damage takes life too, so one after it can't be moved in front of it
+    if (o.set !== undefined) for (const [c, x] of open) if (x && x.to === o.to && x.kind === 'cmd') open.set(c, null)
     out.push(o)
   }
   outbox = out.filter(o => o.d || !canTake(o))

@@ -41,7 +41,8 @@ export const PROTOCOL_VERSION = 3
 // onDown(): the connection dropped (nothing more goes until the next one's welcome)
 // rejoin: a player who was removed chose to come back (the Join button, or yes when asked).
 // onRoomError(kind, info): 'nogame', 'taken', 'outdated', 'kicked' ({away}: removed while this
-// phone was away, refused as it reconnected), 'full', 'serverold' or
+// phone was away, refused as it reconnected), 'full', 'serverold', 'left' (the player left the
+// game in another tab of this browser: the server's youleft) or
 //   'limited' (info {retryMs, why: 'guesses' | 'creates'})
 // speed: tests run timers this many times faster. test: the test hooks above.
 // uid: the local demo's windows each play a fixed seat (the local server accepts it)
@@ -160,18 +161,29 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
     }, WAKE_MS)
   }
   const onVisible = () => { if (document.visibilityState === 'visible') wake() }
+  // Replaced, in a window that stayed on screen (two side by side, the other since closed): being
+  // used again (focused, or tapped) is being looked at, so it takes the game back then
+  const onUsed = () => { if (replaced && !ws) wake() }
   window.addEventListener('online', wake)
   document.addEventListener('visibilitychange', onVisible)
-  // Keep the connection alive through phone networks, and notice when it has silently died
+  window.addEventListener('focus', onUsed)
+  window.addEventListener('pointerdown', onUsed, true)
+  // Keep the connection alive through phone networks, and notice when it has silently died.
+  // A beat that comes late (a hidden tab's timers run once a minute at most) hasn't been pinging:
+  // silence then only means no pings, so ask first (as on waking) instead of dropping at once.
+  const BEAT_MS = test ? Math.min(PING_MS, 100) : PING_MS
+  let lastBeat = Date.now()
   const beat = setInterval(() => {
+    const late = Date.now() - lastBeat > BEAT_MS * 1.5
+    lastBeat = Date.now()
     if (test && !!window.__offline !== offline) {
       offline = !!window.__offline
       if (offline) drop(); else { tries = 0; connect() }
     }
     if (!open || offline) return
-    if (Date.now() - lastHeard > DEAD_MS) { drop(); retry(); return }
+    if (Date.now() - lastHeard > DEAD_MS) { if (late) wake(); else { drop(); retry() } return }
     try { ws.send('ping') } catch {}
-  }, test ? Math.min(PING_MS, 100) : PING_MS)
+  }, BEAT_MS)
 
   function receive(m) {
     // Leaving: only the answer to my leave matters now (the game on this phone is closed)
@@ -196,6 +208,8 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
       return
     }
     if (m.type === 'kicked') return refuse('kicked', {away: !!m.away})
+    // The player left the game from another tab (its goodbye): this one is out too
+    if (m.type === 'youleft') return refuse('left')
     if (m.type === 'nogame' || m.type === 'taken' || m.type === 'outdated' || m.type === 'full') return refuse(m.type)
     if (m.type === 'limited') return refuse('limited', {retryMs: Number(m.retryMs) || 60000, why: m.why === 'creates' ? 'creates' : 'guesses'})
     if (m.type === 'join') return addPeer(m.userId)
@@ -224,6 +238,8 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
     clearInterval(beat); clearTimeout(retryTimer); clearTimeout(wakeTimer)
     window.removeEventListener('online', wake)
     document.removeEventListener('visibilitychange', onVisible)
+    window.removeEventListener('focus', onUsed)
+    window.removeEventListener('pointerdown', onUsed, true)
     drop()
   }
 
@@ -255,6 +271,8 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
       clearInterval(beat); clearTimeout(retryTimer); clearTimeout(wakeTimer)
       window.removeEventListener('online', wake)
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onUsed)
+      window.removeEventListener('pointerdown', onUsed, true)
       if (!open || !live || offline || closed) { close(); resolve(false); return }
       closed = true
       const id = 'leave-' + Date.now().toString(36)

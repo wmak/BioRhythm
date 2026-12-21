@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test'
-import {Game, GROUP_MS, LOG_MAX, RECORDS_MAX, PLAYERS_MAX, PLAYERS_KEPT, SEATS_MAX, CMD_MAX, undoneSet} from '../server/game.js'
+import {Game, GROUP_MS, LOG_MAX, RECORDS_MAX, PLAYERS_MAX, PLAYERS_KEPT, SEATS_MAX, CMD_MAX, undoneSet, IDS_MAX} from '../server/game.js'
 
 // The game as the server keeps it (server/game.js), driven directly: every player's counters,
 // the Log, and every change, with no phones or network involved.
@@ -584,4 +584,47 @@ test('several dice in one roll: one Log line with each die and the total; a bad 
   // Kept through a reload (a room rebuilt from what it stored), and a phone's copy can't change the total
   const r = reloaded(g).log.at(-1)
   expect(r.roll).toEqual(g.log.at(-1).roll)
+})
+
+test('a message sent again after it was refused is refused again, not answered as done', () => {
+  const g = newGame()
+  const stale = g.game.rewind
+  send(g, 'ben', {type: 'reset', id: 'b1', start: 40})
+  // Ann's reset was pressed in the game before Ben's: refused, and so is its resend (its answer lost)
+  expect(send(g, 'ann', {type: 'reset', id: 'a1', start: 30, base: stale}).acks).toEqual([{id: 'a1', ok: false, why: 'invalid'}])
+  expect(send(g, 'ann', {type: 'reset', id: 'a1', start: 30, base: stale}).acks).toEqual([{id: 'a1', ok: false, why: 'invalid'}])
+  expect(g.game.start).toBe(40)
+  // the same for a change, and a control of another kind
+  const bad = op('nobody', -1)
+  expect(ops(g, 'ann', [bad]).acks).toEqual([{id: bad.id, ok: false, why: 'invalid'}])
+  expect(ops(g, 'ann', [bad]).acks).toEqual([{id: bad.id, ok: false, why: 'invalid'}])
+  expect(send(g, 'ann', {type: 'kick', id: 'k1', to: 'ann'}).acks).toEqual([{id: 'k1', ok: false, why: 'invalid'}])
+  expect(send(g, 'ann', {type: 'kick', id: 'k1', to: 'ann'}).acks).toEqual([{id: 'k1', ok: false, why: 'invalid'}])
+  // and one carried out is still answered as done
+  const good = op('ben', -2)
+  ops(g, 'ann', [good])
+  expect(ops(g, 'ann', [good]).acks[0]).toMatchObject({ok: true, dup: true})
+  expect(life(g, 'ben')).toBe(38)
+})
+
+test('a refused reset sent again long after (its id gone from the recent ones) is still refused', () => {
+  const g = newGame()
+  const stale = g.game.rewind
+  send(g, 'ben', {type: 'reset', id: 'b1', start: 40})
+  expect(send(g, 'ann', {type: 'reset', id: 'a1', start: 30, base: stale}).acks).toEqual([{id: 'a1', ok: false, why: 'invalid'}])
+  // more of Ann's messages than the server keeps ids for, then the reset again
+  for (let k = 0; k < IDS_MAX + 5; k++) send(g, 'ann', {type: 'mode', id: `m${k}`, ledger: false})
+  expect(g.idsOf('ann')).not.toContain('a1')
+  expect(send(g, 'ann', {type: 'reset', id: 'a1', start: 30, base: stale}).acks).toEqual([{id: 'a1', ok: false, why: 'invalid'}])
+  expect(g.game.start).toBe(40)
+})
+
+test("a change's kind is a name: one given as a list is refused, and nothing of it reaches the Log", () => {
+  const g = newGame()
+  const lines = g.log.length
+  const out = ops(g, 'ann', [op('ben', 1, {kind: ['cmd'], src: ['x'.repeat(1000), 1], i: [0]})])
+  expect(out.acks[0]).toMatchObject({ok: false, why: 'invalid'})
+  expect(life(g, 'ben')).toBe(40)
+  expect(g.players.ben.cmd).toEqual({})
+  expect(g.log.length).toBe(lines)
 })

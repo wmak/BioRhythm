@@ -34,7 +34,8 @@ export const CHANGES = {
 }
 export const kindOf = op => op.kind || 'life'
 export function validChange(op) {
-  if (!op || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > maxD(op)) return false
+  // (a kind is a name: an array ["cmd"] would read as one, and skip the checks below)
+  if (!op || (op.kind != null && typeof op.kind !== 'string') || !Object.hasOwn(CHANGES, kindOf(op)) || !Number.isInteger(op.d) || !op.d || Math.abs(op.d) > maxD(op)) return false
   if (op.set !== undefined) return kindOf(op) === 'life' && Number.isInteger(op.set) && op.set >= LIFE_LO && op.set <= LIFE_HI
   if (op.kind === 'cmd') return typeof op.src === 'string' && op.src.length <= 40 && [0, 1].includes(op.i)
   if (op.kind === 'tax') return [0, 1].includes(op.i)

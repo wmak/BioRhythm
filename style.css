@@ -511,6 +511,10 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
   touch-action: manipulation; user-select: none; -webkit-user-select: none;
 }
 .duel-col.empty .duel-btns { visibility: hidden; }
+.duel-col.on-break .duel-life { opacity: .5; }
+.duel-callback { width: 100%; min-height: 40px; margin-top: 6px; font-size: 14px; font-weight: 700;
+  background: #000; border: 1px solid var(--accent); color: var(--accent); }
+.duel-callback:disabled { border-color: var(--line); color: var(--muted); }
 .duel-slot { flex: none; display: flex; justify-content: center; }
 .duel-slot .me-cmdbox { margin: 8px 0 0; }
 .duel-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 12px; }
@@ -862,6 +866,8 @@ body.poison-on .poison-start { display: none; }
 .rng-dice .dicon { width: 26px; height: 26px; flex: none; color: var(--accent); }
 .roll-show {
   position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.92);
+  /* (a popover: none of the browser's own popover box) */
+  margin: 0; border: 0; padding: 0; width: auto; height: auto; max-width: none; max-height: none; color: inherit; overflow: visible;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
 }
 .roll-what { color: var(--muted); font-size: 18px; letter-spacing: .06em; }

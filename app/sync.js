@@ -7,8 +7,8 @@ import {addGoodbye, dropGoodbye, sendGoodbyes} from './goodbyes.js'
 import {ask} from './ask.js'
 import {artUrl, fillArtUrls} from './art.js'
 import {showNews} from './dice.js'
-import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, ms, obs, showCode, shortCode, store, testroom, touchRoom} from './env.js'
-import {lobbyByLink, openCard} from './lobby.js'
+import {$, DEFAULT_LIFE, SPEED, SYNC_URL, demo, key, ms, obs, showCode, shortCode, store, testroom, touchRoom} from './env.js'
+import {lobbyByLink, openCard, wantTable} from './lobby.js'
 import {renderHistory} from './log.js'
 import {recentDelta} from './peers.js'
 import {breakCalled, changedByOther, renderCmd, renderMe, renderOthers, updateStatus} from './player.js'
@@ -28,9 +28,15 @@ export const roomUrl = code => `${location.origin}${location.pathname}#${code}`
 // Saved games from before the game server (each phone kept its own counters then): they start
 // fresh, so what the phone kept for them goes
 for (const k of Object.keys(localStorage)) if (/^biorhythm:(room|known|outbox|game|applied|peers|gone|table|rollSeen|firstSeen):/.test(k)) localStorage.removeItem(k)
+// A game left in a tab is marked for the other tabs (see noteLeft); after a day no tab still asleep
+// with it open matters, so the mark goes (in any namespace: the key ends biorhythm:left:CODE)
+for (const k of Object.keys(localStorage)) if (/(^|\|)biorhythm:left:/.test(k)) {
+  try { if (!(Date.now() - JSON.parse(localStorage.getItem(k))?.at < 86400000)) localStorage.removeItem(k) } catch { localStorage.removeItem(k) }
+}
 
 // What other phones know about me: name, colour, commanders and their art
-export const myProfile = () => ({name: myName || 'Player', color: myColor, commanders: myCommanders,
+// (an emptied name box keeps the name the game has for me)
+export const myProfile = () => ({name: myName || St.S.players[selfUserId]?.name || 'Player', color: myColor, commanders: myCommanders,
   cmdNames: myArt.map(a => a?.name ?? null), art: myArt.map(artUrl)})
 
 // create: this phone is starting the game. Only creating makes a game on the server; joining a
@@ -79,9 +85,11 @@ $('update-banner').onclick = () => location.reload()
 // The server won't have this phone in the game: no such game, a new game's code already in use,
 // removed by another player, full, or too many wrong codes or new games from this network
 // (limited, info = {retryMs, why}). Back to the home page, with the code and the reason.
+let refusing = null // the game roomMissing is closing (a second refusal while it does is the same one)
 export async function roomMissing(code, kind, info = {}) {
-  if (roomCode !== code) return
+  if (roomCode !== code || refusing === code) return
   if (kind === 'outdated') return outdated()
+  refusing = code
   obs.log('info', 'room refused', {'room.error': kind, 'app.mode': tableMode ? 'table' : 'player'})
   const wasTable = tableMode
   // Whatever was open was about this game: the sheets, the menu, a seat's panel on a table
@@ -90,16 +98,24 @@ export async function roomMissing(code, kind, info = {}) {
   // Only a game that doesn't exist (or was never this phone's) is forgotten. Removed or held
   // back for a minute: keep what this phone saved, so trying again carries on where it was.
   // Either way this phone doesn't say it's leaving: it was refused, it didn't choose to go.
-  const forget = kind === 'nogame' || kind === 'taken'
-  if (wasTable) await leaveTable({leave: false, forget})
-  else { await closeRoom(); me = null; roomCode = null; history.replaceState(null, '', location.pathname) }
+  const forget = kind === 'nogame' || kind === 'taken' || kind === 'left'
+  try {
+    if (wasTable) await leaveTable({leave: false, forget})
+    else { await closeRoom(); me = null; roomCode = null; history.replaceState(null, '', location.pathname); releaseWake() }
+  } finally { refusing = null }
   if (forget) St.forgetStore(code)
+  // (told here it was left: opening its link in this tab again is choosing to go back in)
+  if (kind === 'left') try { sessionStorage.removeItem(tabKey(code)) } catch {}
   $('game').hidden = true; $('table').hidden = true; $('lobby').hidden = false
   $('code').value = showCode(code)
+  // Join (as the message says) comes back as what this phone was: a table display with its seats,
+  // or a player (not whatever the Player | Table display toggle last remembered)
+  wantTable(wasTable, false)
   const mins = Math.ceil((info.retryMs ?? 60000) / 60000)
   const later = mins <= 1 ? 'a minute' : `${mins} minutes`
   $('code-error').textContent = kind === 'taken' ? 'That code was already in use. Start the game again.'
     : kind === 'kicked' ? `You were removed from game ${showCode(code)}. Join again to get back in.`
+    : kind === 'left' ? `You left game ${showCode(code)} in another tab or window.`
     : kind === 'full' ? `Game ${showCode(code)} is full.`
     : kind === 'serverold' ? 'The game server is being updated. Try again in a minute.'
     : kind === 'limited' && info.why === 'creates' ? `Too many new games from this network. Try again in ${later}.`
@@ -115,10 +131,37 @@ export async function roomMissing(code, kind, info = {}) {
   }
 }
 
+// Left on purpose in another tab or window of this browser (the same player): this one leaves the
+// game too, rather than putting the player back in it as a new one when it's next looked at
+const leftKey = code => `biorhythm:left:${code}`
+// When this tab opened the game (sessionStorage: kept when the browser reloads a tab it put to
+// sleep, not given to a new tab), so a tab that had it open before it was left can be told apart
+const tabKey = code => `biorhythm:tab:${code}`
+const tabOpened = code => { try { return +sessionStorage.getItem(tabKey(code)) || null } catch { return null } }
+export const noteLeft = code => {
+  if (!code || !selfUserId) return
+  store.set(leftKey(code), {uid: selfUserId, at: Date.now()})
+  try { sessionStorage.removeItem(tabKey(code)) } catch {} // (this tab left: its own link opens it again)
+}
+function leftElsewhere() {
+  if (!roomCode || !selfUserId) return
+  const v = store.get(leftKey(roomCode), null)
+  if (v?.uid === selfUserId) roomMissing(roomCode, 'left')
+}
+addEventListener('storage', e => { if (roomCode && e.key === key(leftKey(roomCode))) leftElsewhere() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') leftElsewhere() })
+
 // ---------- Opening a game ----------
 // The same for a player and for a table display
 export function openRoom(code, opts = {}) {
   dropGoodbye(code) // back in this game: a goodbye still waiting for it must not take me out
+  // Left in another tab after this one opened it, and opened here again without choosing to (the
+  // browser reloading this tab from its address): leave it here too. Else opened again: not left.
+  // (the marker is this browser's, so the same player's: this tab's id isn't known yet here)
+  const left = store.get(leftKey(code), null), opened = tabOpened(code)
+  if (!opts.create && !opts.rejoin && Number.isFinite(left?.at) && opened && opened < left.at) queueMicrotask(() => roomMissing(code, 'left'))
+  else store.del(leftKey(code))
+  try { sessionStorage.setItem(tabKey(code), String(Date.now())) } catch {}
   St.openStore(code, m => room?.send(m) ?? false)
   room = connect(code, opts)
   $('code-error').hidden = true
@@ -212,7 +255,7 @@ export function refreshMe() {
   const rec = selfUserId ? St.S.players[selfUserId] : null
   const base = rec ?? {life: start, cmd: {}, poison: 0, tax: [0, 0], brk: null, brkCalled: null}
   const counters = selfUserId ? St.overlay(selfUserId, base) : base
-  me = {...base, ...counters, name: myName || 'Player', color: myColor, commanders: myCommanders,
+  me = {...base, ...counters, name: myName || rec?.name || 'Player', color: myColor, commanders: myCommanders,
     cmdNames: myArt.map(a => a?.name ?? null), start, ledger: !!g?.ledger, epoch: g?.id ?? 0}
 }
 
@@ -315,6 +358,9 @@ export async function closeRoom({leave = false} = {}) {
   const r = room, code = St.S.code
   const ops = leave && r ? St.leftover() : [] // (before the store closes)
   room = null
+  // (closed here: this tab no longer has it open, see openRoom; a tab the browser put to sleep
+  // with the game open never gets here, and keeps its stamp)
+  if (code) try { sessionStorage.removeItem(tabKey(code)) } catch {}
   St.closeStore()
   selfUserId = null
   if (!r) return
@@ -336,6 +382,7 @@ export async function leaveGame() {
   St.flush()
   await new Promise(r => setTimeout(r, ms(300))) // let my last changes go out before the goodbye
   const code = roomCode
+  noteLeft(code)
   await closeRoom({leave: true})
   St.forgetStore(code)
   me = null // nothing should write to the old room after leaving
@@ -353,6 +400,8 @@ export async function keepAwake() {
   if (wakeLock && !wakeLock.released) return
   try {
     wakeLock = await navigator.wakeLock?.request('screen')
+    // (the game closed while it was asked for, refused as it opened, say: not kept for the home page)
+    if (!room) { releaseWake(); return }
     wakeLock?.addEventListener('release', () => {
       if (room && document.visibilityState === 'visible') setTimeout(keepAwake, 1000)
     })

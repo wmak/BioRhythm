@@ -14,6 +14,27 @@ export const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n
 // someone rolling a lot doesn't wait. From the header's die, a roll closes it as before.
 let rngStay = false, rngRolls = 0
 const rollHome = {parent: $('roll-show').parentNode, next: $('roll-show').nextSibling}
+// Over the screen the box is a popover, in the top layer like the sheets (modal dialogs), so a
+// roll shows over any sheet that's open. Shown again each time, to come above the newest sheet;
+// and while a sheet is open, from inside it (outside an open sheet nothing can be tapped, and a
+// tap meant for the box would go to the sheet under it). Back home when that sheet closes.
+function overAll(box) {
+  if (box.classList.contains('inline') || !box.showPopover) return
+  // The sheet on top: the one that has the focus (sheets under it are inert, and opening one moves
+  // the focus into it); DOM order isn't stacking order (an ask sheet opens over the menu)
+  const modal = d => { try { return d.matches(':modal') } catch { return true } }
+  const focused = document.activeElement?.closest?.('dialog[open]')
+  const sheet = focused && modal(focused) ? focused : [...document.querySelectorAll('dialog[open]')].filter(modal).at(-1)
+  if (sheet && box.parentNode !== sheet) sheet.append(box)
+  else if (!sheet && box.parentNode !== rollHome.parent) rollHome.parent.insertBefore(box, rollHome.next)
+  try { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover() } catch {}
+}
+document.addEventListener('close', e => {
+  const box = $('roll-show')
+  if (box.parentNode !== e.target || box.classList.contains('inline')) return
+  rollHome.parent.insertBefore(box, rollHome.next)
+  if (!box.hidden) overAll(box)
+}, true)
 export function openRng(stay = false) {
   $('menu-sheet').close()
   $('rng-who').hidden = true
@@ -24,6 +45,7 @@ export function openRng(stay = false) {
     clearTimeout(showRoll.timer)
     box.hidden = true
     box.classList.add('inline')
+    box.removeAttribute('popover')
     $('rng-sheet').insertBefore(box, $('rng-dice').previousElementSibling)
   }
   $('rng-sheet').showModal()
@@ -34,6 +56,7 @@ $('rng-sheet').addEventListener('close', () => {
   rngStay = false
   box.classList.remove('inline')
   box.hidden = true
+  box.setAttribute('popover', 'manual')
   rollHome.parent.insertBefore(box, rollHome.next)
 })
 // How long a die spins: shorter for each roll made while the sheet stays open. It goes with the
@@ -84,6 +107,7 @@ function showWait() {
   setRollV('…')
   $('roll-dice').hidden = true
   box.hidden = false
+  overAll(box)
   box.classList.remove('done')
   box.dataset.wait = '1'
   const paint = () => {
@@ -182,6 +206,7 @@ export function showRoll(roll) {
   $('roll-by').textContent = roll.by
   $('roll-dice').hidden = true
   box.hidden = false
+  overAll(box)
   box.classList.remove('done')
   let k = 0
   // Several: the total spins (for coins, how many Heads), between the lowest and highest it can be
@@ -279,6 +304,7 @@ export function showFirst(first) {
     $('roll-v').style.color = first.color || ''
     $('roll-by').textContent = first.label === 'goes first' ? 'goes first' : `picked by ${first.by}`
     box.hidden = false; box.classList.add('done')
+    overAll(box)
     clearTimeout(showRoll.timer)
     showRoll.timer = setTimeout(() => { box.hidden = true; $('roll-v').style.color = '' }, ms(3200))
     return

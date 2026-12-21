@@ -72,8 +72,9 @@ export function renderHistory() {
     // Tap a change to put the game back to just after it (not a revert marker itself). Rows from
     // before the last reset restore that game instead, its start too: poison and tax aren't
     // listed, so a game where only they changed is brought back from its first line (the server
-    // keeps the poison and tax changes made right after the line tapped).
-    if (Number.isFinite(e.n) && (e.p ? e.k !== 'x' : !['v', 'rs', 'x'].includes(e.k))) {
+    // keeps the poison and tax changes made right after the line tapped). Not a line from a phone's
+    // copy of a game that came back (old): the server has no counters to go back to there.
+    if (Number.isFinite(e.n) && !e.old && (e.p ? e.k !== 'x' : !['v', 'rs', 'x'].includes(e.k))) {
       row.classList.add('tappable')
       row.tap = () => e.p ? openRestore(e.n, t) : openRevert(e.n, t)
     }

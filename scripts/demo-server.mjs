@@ -40,7 +40,9 @@ const okOrigin = o => ORIGINS.has(o)
 const testOrigin = o => HERE_ORIGINS.has(o)
 
 const server = createServer(async (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+  // A malformed address (a lone %, a target the URL parser rejects) is refused, not thrown
+  let path
+  try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { res.writeHead(400).end(); return }
   if (path === '/__livereload') {
     res.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive'})
     res.write('retry: 1000\n\n')
@@ -135,7 +137,8 @@ function roomFor(code) {
   return r
 }
 server.on('upgrade', (req, socket) => {
-  const m = new URL(req.url, 'http://x').pathname.match(/^\/room\/([A-Z0-9]{4,8})$/)
+  let m = null
+  try { m = new URL(req.url, 'http://x').pathname.match(/^\/room\/([A-Z0-9]{4,8})$/) } catch {}
   if (!m || !okOrigin(req.headers.origin)) { socket.destroy(); return }
   const ws = accept(req, socket)
   if (!ws) { socket.destroy(); return }

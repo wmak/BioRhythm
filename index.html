@@ -181,6 +181,7 @@
             <button id="duel-opp-minus" aria-label="Opponent loses 1 life">−</button>
             <button id="duel-opp-plus" aria-label="Opponent gains 1 life">+</button>
           </div>
+          <button id="duel-opp-callback" class="duel-callback" hidden></button>
         </div>
       </div>
       <div class="duel-slot" id="duel-slot"></div>
@@ -364,7 +365,7 @@
     <button id="rng-any" class="big">Random player<small>Anyone at the table. Before any life changes, it picks who goes first</small></button>
     <button id="rng-close" class="primary">Close</button>
   </dialog>
-  <div id="roll-show" class="roll-show" hidden>
+  <div id="roll-show" class="roll-show" popover="manual" hidden>
     <div class="roll-what" id="roll-what"></div>
     <div class="roll-v" id="roll-v"></div>
     <div class="roll-dice" id="roll-dice" hidden></div>

@@ -4,7 +4,7 @@ import {applyFirstMarks} from './dice.js'
 import {$, CMD_LETHAL, POISON_LETHAL, VAPID_PUBLIC, artBg, store} from './env.js'
 import {bindHold, tileTap} from './input.js'
 import {openRevert, renderLastLog, rollText, tapRows} from './log.js'
-import {allPlayers, allTableSeats, aroundTable, artOf, cmdArt, cmdLabel, currentEpoch, goneSources, onlineIds, onlineTables, onlineUsers, playerRec, recentDelta} from './peers.js'
+import {allPlayers, allTableSeats, aroundTable, artOf, cmdArt, cmdLabel, currentEpoch, goneSources, onlineIds, onlineTables, onlineUsers, playerRec, recentDelta, worstCmdOf} from './peers.js'
 import {myArt} from './prefs.js'
 import * as St from './store.js'
 import {callBackTo, changeCmd, changeLife, changeMine, deltaSum, me, networkDown, redraw, room, selfUserId, sendAdjust, sendOp, sendPush, setBreakOn} from './sync.js'
@@ -82,6 +82,13 @@ export function renderDuel() {
   $('duel-opp').classList.toggle('dead', !!o && (o.life <= 0 || o.poison >= POISON_LETHAL))
   if (o?.poison) $('duel-opp-name').textContent += ` · ☠ ${o.poison}`
   $('duel-opp').classList.toggle('empty', !o)
+  // On a break: shown here as on their card outside 1v1, with the one call back
+  $('duel-opp').classList.toggle('on-break', !!o?.brk)
+  const cb = $('duel-opp-callback')
+  cb.hidden = !o?.brk
+  cb.disabled = !!o?.brkCalled
+  cb.textContent = o?.brkCalled ? `☕ ${o.brkCalled} called` : '☕ Call back'
+  cb.dataset.callback = oid ?? ''
 
   // The game's Log (the server keeps one for everyone), newest first: our two totals' changes,
   // and the resets, reverts and rolls between them
@@ -123,7 +130,7 @@ export function renderDuel() {
       return row
     }
     row.className = 'duel-row' + (i === 0 ? ' latest' : '') + (e.x ? ' undone' : '')
-    if (Number.isFinite(e.n)) { row.classList.add('tappable'); row.tap = () => openRevert(e.n, e.t) }
+    if (Number.isFinite(e.n) && !e.old) { row.classList.add('tappable'); row.tap = () => openRevert(e.n, e.t) }
     const t = document.createElement('div'); t.className = 'duel-time'; t.textContent = time
     row.append(cell(e.side === 'me' ? e : null), t, cell(e.side === 'opp' ? e : null))
     return row
@@ -249,6 +256,8 @@ window.addEventListener('pointerup', e => {
   callbackDown = null
   if (id && e.target.closest?.('#others')) callBack(id)
 })
+
+$('duel-opp-callback').onclick = e => { if (e.currentTarget.dataset.callback) callBack(e.currentTarget.dataset.callback) }
 
 export function callBack(id) {
   const p = playerRec(id)
@@ -379,13 +388,14 @@ export function renderOthers() {
     msg.textContent = networkDown() ? "Can't reach the network. Check Wi-Fi or mobile data: your changes are kept here and sent when you're back."
       : 'Waiting for other players… tap the code above to invite them.'
     box.replaceChildren(msg)
+    afterOthers()
     return
   }
   box.replaceChildren(...ids.map((id, k) => {
     const p = all[id]
     const el = document.createElement('div')
     if (spans) el.style.gridColumn = `span ${spans[k]}`
-    el.className = 'other' + (online.has(id) ? '' : ' offline') + (p.life <= 0 || p.poison >= POISON_LETHAL || (!me.ledger && Object.values(p.cmd || {}).flat().some(v => v >= CMD_LETHAL)) ? ' dead' : '')
+    el.className = 'other' + (online.has(id) ? '' : ' offline') + (p.life <= 0 || p.poison >= POISON_LETHAL || (!me.ledger && worstCmdOf(p) >= CMD_LETHAL) ? ' dead' : '')
     el.style.setProperty('--c', p.color)
     el.dataset.id = id
     const n = document.createElement('span'); n.className = 'n'; n.textContent = p.name
@@ -430,6 +440,10 @@ export function renderOthers() {
     }
     return el
   }))
+  afterOthers()
+}
+// (with or without opponents: what goes by the game, not only by their cards)
+function afterOthers() {
   applyFirstMarks()
   updatePoisonFlag()
   renderDealt()
@@ -444,8 +458,7 @@ export function renderOthers() {
 export let dealtOpen = store.get('biorhythm:dealtOpen', false)
 export let cmdView = store.get('biorhythm:cmdView', 'taken') === 'dealt' ? 'dealt' : 'taken'
 // The most commander damage any one commander has dealt me (only Partner B while they have partners)
-export const worstCmd = () => me?.ledger ? 0 : Math.max(0, ...Object.entries(me?.cmd ?? {}).flatMap(([id, arr]) =>
-  playerRec(id)?.commanders === 2 ? arr : arr.slice(0, 1)))
+export const worstCmd = () => me?.ledger ? 0 : worstCmdOf(me)
 const CMD_HINT = {
   taken: 'From their commanders to you (also off your life)',
   dealt: 'From your commander to them (also off their life)',
@@ -453,7 +466,9 @@ const CMD_HINT = {
 export function renderDealt() {
   const box = $('dealt')
   if (!me) { box.hidden = true; return }
-  const all = allPlayers()
+  // (a table's seats too: my commander can deal them damage, as the Taken side lists them)
+  const all = {...allPlayers()}
+  for (const t of allTableSeats()) if (!all[t.id] && t.id !== selfUserId) all[t.id] = t
   const ids = aroundTable(Object.keys(all))
   box.hidden = !!me.ledger || (!ids.length && $('me-cmdbox').hidden) || $('game').classList.contains('duel-on')
   if (box.hidden) return

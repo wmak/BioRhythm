@@ -50,6 +50,13 @@ export function goneSources(p, known) {
   return Object.entries(p?.cmd ?? {}).filter(([id, v]) => !known.has(id) && !inGame(id) && (v ?? []).some(x => x > 0))
     .map(([id, v]) => [id, {name: `${name(id)} · removed`, color: '#8a8a8a', commanders: v?.[1] > 0 ? 2 : 1, cmdNames: [], gone: true}])
 }
+// The most commander damage any one commander has dealt p, counted as the tiles show it: Partner B
+// only while that player has partners (a removed player's, whenever there is any), so every
+// screen agrees on who is dead
+export function worstCmdOf(p) {
+  return Math.max(0, ...Object.entries(p?.cmd ?? {}).flatMap(([id, arr]) => !Array.isArray(arr) ? []
+    : !inGame(id) || playerRec(id)?.commanders === 2 ? arr : arr.slice(0, 1)).filter(Number.isFinite))
+}
 export const currentEpoch = () => St.S.game?.id ?? 0
 // Connected right now: phones (players) and table displays
 export const onlineIds = () => new Set(Object.keys(room?.getPeers() ?? {}))

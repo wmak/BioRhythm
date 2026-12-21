@@ -53,7 +53,9 @@ function paintConn() {
     connecting: ['Connecting…', 'Reaching the game server.'],
     sending: ['Sending…', company.length ? `Your changes are on their way to ${andList(company)}.` : 'Your changes are on their way to the game server.'],
     live: ['Connected', `In the game with ${andList(company)}.`],
-    waiting: ['Connected', Object.keys(allPlayers()).length + allTableSeats().length
+    // (a table's own seats aren't anyone else: they're here from the start. Once it plays as a
+    // phone, the seats it left behind are)
+    waiting: ['Connected', Object.keys(allPlayers()).length + allTableSeats().filter(t => !tableMode || t.table !== selfUserId).length
       ? 'Everyone else is asleep or gone.'
       : 'Nobody else is in this game yet. Share the code to invite them.'],
   }[s.kind]
@@ -120,6 +122,13 @@ function renderWho() {
   const tables = new Set(allTableSeats().map(t => t.table))
   for (const [id, p] of Object.entries(St.S.players)) if (p?.kind === 'table') tables.add(id)
   for (const id of tables) {
+    // A table that has joined as a player since (its record is a phone's now), or one gone from the
+    // game since (that player removed): its seats are left with no table to remove them, so each
+    // can be removed here
+    if (St.S.players[id]?.kind !== 'table') {
+      for (const t of tableSeatsOf(id)) out.push(row(t.name, t.color, 'Seat · its table left', {off: true, remove: remove(t.id, t.name, false)}))
+      continue
+    }
     if (online.has(id) || id === selfUserId) continue
     const s = seats(id)
     out.push(row('Table', null, s ? `Not connected · ${s}` : 'Not connected', {off: true, remove: remove(id, 'the table', false)}))

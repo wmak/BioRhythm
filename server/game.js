@@ -191,7 +191,7 @@ export class Game {
   static create({id, start, ledger = false, now}) {
     start = okLife(start) ? start : 40
     const game = {id, run: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(36)).join(''), start, ledger: !!ledger, seq: 1, rewind: 1, mark: 0, roll: null}
-    return new Game({game, players: {}, log: [{n: 1, at: now, k: 'r', by: '', bn: '', d: 0, af: start}], prev: null, floor: null, ids: {}, rew: {}})
+    return new Game({game, players: {}, log: [{n: 1, at: now, k: 'r', by: '', bn: '', d: 0, af: start}], prev: null, floor: null, ids: {}, rew: {}, no: {}})
   }
   // What one message (or a join) changed, for the room to send and save:
   //   acks: [{id, ok, mark?, why?, dup?}], players: Set of ids, log: [events added or grown],
@@ -205,6 +205,10 @@ export class Game {
   get log() { return this.s.log }
   player(id) { return own(this.players, id) ? this.players[id] : undefined }
   idsOf(uid) { return own(this.s.ids, uid) ? this.s.ids[uid] : [] }
+  // Why a message of this sender's was refused (no: {uid: {id: why}}), so a resend is told the same
+  refusedWhy(uid, id) { const no = this.s.no; return isObj(no) && own(no, uid) && isObj(no[uid]) && own(no[uid], id) ? no[uid][id] : null }
+  // A resend of one already answered: answered the same again, never carried out twice
+  again(uid, id) { const why = this.refusedWhy(uid, id); return why ? {id, ok: false, why} : {id, ok: true, dup: true} }
   // A message id this sender's already had answered (a resend is answered dup, see apply)
   done(uid, id) { return okId(id) && (this.idsOf(uid).includes(id) || (own(this.s.rew, uid) && own(this.s.rew[uid], id))) }
 
@@ -268,6 +272,7 @@ export class Game {
       delete this.players[k]
       if (own(this.s.ids, k)) delete this.s.ids[k]
       if (own(this.s.rew, k)) delete this.s.rew[k]
+      if (isObj(this.s.no) && own(this.s.no, k)) delete this.s.no[k]
       if (this.s.push && own(this.s.push, k)) delete this.s.push[k]
       if (this.s.floor?.s && own(this.s.floor.s, k)) delete this.s.floor.s[k]
       out.removed.push(k)
@@ -307,7 +312,7 @@ export class Game {
     const me = this.player(uid)
     if (!me || !isObj(msg)) return out
     const id = msg.type !== 'ops' && okId(msg.id) ? msg.id : null
-    if (id && this.idsOf(uid).includes(id)) { out.acks.push({id, ok: true, dup: true}); return out }
+    if (id && this.idsOf(uid).includes(id)) { out.acks.push(this.again(uid, id)); return out }
     // Each returns true when done, or why it was refused
     let res
     try {
@@ -343,7 +348,7 @@ export class Game {
     if (id) {
       // (leaving forgets the sender's ids along with the sender; a refusal that may not hold
       // later, see TRANSIENT, isn't remembered, so the phone's resend is carried out then)
-      if (res !== 'error' && !TRANSIENT.has(res) && this.player(uid)) this.remember(uid, id)
+      if (res !== 'error' && !TRANSIENT.has(res) && this.player(uid)) this.remember(uid, id, res === true ? null : typeof res === 'string' ? res : 'invalid')
       if (!out.acks.some(a => a.id === id)) out.acks.push(res === true ? {id, ok: true} : {id, ok: false, why: typeof res === 'string' ? res : 'invalid'})
     }
     // A game brought back from a copy stays replaceable by a newer copy only until anything happens
@@ -354,10 +359,10 @@ export class Game {
   // ---------- Changes to counters ----------
   op(uid, op, now, out) {
     if (!isObj(op) || !okId(op.id)) return
-    if (this.idsOf(uid).includes(op.id)) { out.acks.push({id: op.id, ok: true, dup: true}); return }
+    if (this.idsOf(uid).includes(op.id)) { out.acks.push(this.again(uid, op.id)); return }
     // A refusal is remembered, so the change can never land later (the target back in the game,
     // say) after its phone was told no; except busy, which only means "send it again later"
-    const refuse = why => { if (!TRANSIENT.has(why)) this.remember(uid, op.id); out.acks.push({id: op.id, ok: false, why}) }
+    const refuse = why => { if (!TRANSIENT.has(why)) this.remember(uid, op.id, why); out.acks.push({id: op.id, ok: false, why}) }
     const to = this.player(op.to)
     const change = {kind: op.kind, d: op.d, ...(op.set !== undefined ? {set: op.set} : {}), ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {})}
     if (!to || to.hidden || to.kind === 'table' || !validChange(change)) return refuse('invalid')
@@ -378,7 +383,7 @@ export class Game {
     const k = KIND_OF[op.kind || 'life']
     const d = k === 'p' ? after.poison - before.poison : k === 't' ? after.tax[op.i] - before.tax[op.i] : after.life - before.life
     const tt = Number.isFinite(op.tt) && Math.abs(op.tt - now) < 86400000 ? op.tt : now
-    this.logChange({k, who: op.to, by: uid, d, src: op.src, i: op.i, tt, s: copy(after)}, now, out)
+    this.logChange({k, who: op.to, by: uid, d, src: change.src, i: change.i, tt, s: copy(after)}, now, out)
     out.acks.push({id: op.id, ok: true, mark: this.game.mark})
   }
   // Commander damage: dealt by the sender's own commander, recorded on the sender's own counters,
@@ -393,11 +398,21 @@ export class Game {
     if (typeof base === 'string' && own(this.s.rew, uid) && own(this.s.rew[uid], base)) return this.s.rew[uid][base]
     return -1
   }
-  remember(uid, id) {
+  // why: it was refused (kept as long as its id is)
+  remember(uid, id, why = null) {
     if (!own(this.s.ids, uid)) this.s.ids[uid] = []
     const seen = this.s.ids[uid]
     seen.push(id)
-    if (seen.length > IDS_MAX) seen.splice(0, seen.length - IDS_MAX)
+    if (!isObj(this.s.no)) this.s.no = {}
+    const no = this.s.no
+    if (why) { if (!own(no, uid) || !isObj(no[uid])) no[uid] = {}; no[uid][id] = why }
+    else if (own(no, uid) && isObj(no[uid]) && own(no[uid], id)) delete no[uid][id]
+    if (seen.length > IDS_MAX) {
+      const gone = seen.splice(0, seen.length - IDS_MAX)
+      // (a reset, revert or restore's refusal stays while its id is kept there: see rewindOp)
+      const rew = own(this.s.rew, uid) ? this.s.rew[uid] : null
+      if (own(no, uid) && isObj(no[uid])) for (const x of gone) if (own(no[uid], x) && !seen.includes(x) && !(rew && own(rew, x))) delete no[uid][x]
+    }
   }
   spend(uid, to, now) {
     const key = uid + '>' + to
@@ -494,14 +509,19 @@ export class Game {
   // sent right after (before hearing back) count as made after it. They rewrite history, so the
   // room stores them before anyone hears of them (out.store).
   rewindOp(uid, id, run, out) {
-    if (id && own(this.s.rew, uid) && own(this.s.rew[uid], id)) { out.acks.push({id, ok: true, dup: true}); return true }
+    // (answered as it was the first time: done, or refused and why)
+    if (id && own(this.s.rew, uid) && own(this.s.rew[uid], id)) { const a = this.again(uid, id); out.acks.push(a); return a.ok || a.why }
     const ok = run()
     if (id) {
       if (!own(this.s.rew, uid)) this.s.rew[uid] = {}
       const rew = this.s.rew[uid]
       rew[id] = this.game.rewind
       const keys = Object.keys(rew)
-      if (keys.length > REW_MAX) for (const k of keys.slice(0, keys.length - REW_MAX)) delete rew[k]
+      const no = isObj(this.s.no) && own(this.s.no, uid) && isObj(this.s.no[uid]) ? this.s.no[uid] : null
+      if (keys.length > REW_MAX) for (const k of keys.slice(0, keys.length - REW_MAX)) {
+        delete rew[k]
+        if (no && own(no, k) && !this.idsOf(uid).includes(k)) delete no[k]
+      }
     }
     if (ok) out.store = true
     return ok ? true : 'invalid'
@@ -690,7 +710,9 @@ export class Game {
     const strip = e => { const {s, ...rest} = e; return rest }
     const prev = (this.s.prev?.log ?? []).filter(e => e.k !== 'p' && e.k !== 't').slice(-WELCOME_PREV).map(e => ({...strip(e), p: 1}))
     return {
-      game: {...this.game, prevId: this.s.prev?.id ?? null, prevStart: this.s.prev?.start ?? null, floor: this.s.floor?.n ?? 0},
+      // from: the run a game brought back from a phone's copy came from (its Log's old lines are
+      // numbered as that run was), so a phone can tell whether its own changes were made in it
+      game: {...this.game, prevId: this.s.prev?.id ?? null, prevStart: this.s.prev?.start ?? null, floor: this.s.floor?.n ?? 0, from: this.s.built?.run || null},
       players: this.visible(),
       log: [...prev, ...this.log.slice(-WELCOME_LOG).map(strip)],
       mine: [...this.idsOf(uid)].slice(-100),

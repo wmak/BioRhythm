@@ -58,14 +58,14 @@ export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     const sql = ctx.storage.sql
-    this.ensure()
+    // (reads of a room with no table yet find nothing: only a write makes the table, see ensure)
     const store = {
-      get: k => { const r = sql.exec('SELECT v FROM kv2 WHERE k = ?', k).toArray()[0]; return r ? JSON.parse(r.v) : undefined },
-      put: (k, v, text) => { sql.exec('INSERT OR REPLACE INTO kv2 (k, v) VALUES (?, ?)', k, text ?? JSON.stringify(v)) },
-      delete: k => { sql.exec('DELETE FROM kv2 WHERE k = ?', k) },
-      keys: p => sql.exec('SELECT k FROM kv2 WHERE k >= ? AND k < ?', p, p + '\uffff').toArray().map(r => r.k),
+      get: k => { if (!this.ensure(false)) return undefined; const r = sql.exec('SELECT v FROM kv2 WHERE k = ?', k).toArray()[0]; return r ? JSON.parse(r.v) : undefined },
+      put: (k, v, text) => { this.ensure(); sql.exec('INSERT OR REPLACE INTO kv2 (k, v) VALUES (?, ?)', k, text ?? JSON.stringify(v)) },
+      delete: k => { if (this.ensure(false)) sql.exec('DELETE FROM kv2 WHERE k = ?', k) },
+      keys: p => this.ensure(false) ? sql.exec('SELECT k FROM kv2 WHERE k >= ? AND k < ?', p, p + '\uffff').toArray().map(r => r.k) : [],
       // A save's rows all together or not at all (a failed write leaves the last save as it was)
-      batch: fn => ctx.storage.transactionSync(fn),
+      batch: fn => { this.ensure(); return ctx.storage.transactionSync(fn) },
     }
     this.conns = new WeakMap() // WebSocket -> connection object (the same one each time)
     const limiter = conn => limiterFor(env, conn.meta?.net)
@@ -104,14 +104,20 @@ export class Room extends DurableObject {
   // used again before Cloudflare unloads it, so it's checked on every new connection. WITHOUT
   // ROWID: the key is the table itself, with no separate index to update, so a write is billed
   // as one row, not two. Rooms saved in the first table (kv, with an index) are moved over once.
-  ensure() {
-    if (this.ready) return
+  // Creating the table is billed as rows written, and anyone can open a connection to any code,
+  // so it's only made for a write (write false: true if the room has a table, else nothing done).
+  ensure(write = true) {
+    if (this.ready) return true
     const sql = this.ctx.storage.sql
+    // (no table is remembered: only this object's own write makes one, below)
+    if (!write && (this.absent || !sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('kv2', 'kv')").toArray().length)) { this.absent = true; return false }
+    this.absent = false
     sql.exec('CREATE TABLE IF NOT EXISTS kv2 (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID')
     try {
       this.ctx.storage.transactionSync(() => { sql.exec('INSERT OR REPLACE INTO kv2 (k, v) SELECT k, v FROM kv'); sql.exec('DROP TABLE kv') })
     } catch {} // (no kv table: nothing to move. Writes refused: tried again next time.)
     this.ready = true
+    return true
   }
   // What the room knows about a connection (its id, network, code and start) is kept on the
   // WebSocket itself, so it survives hibernation
@@ -132,7 +138,7 @@ export class Room extends DurableObject {
   run(fn) { this.queue = this.queue.then(fn).catch(err => console.error('room error', err?.message)); return this.queue }
 
   async fetch(req) {
-    this.ensure()
+    this.ensure(false)
     const [client, server] = Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment({net: req.headers.get('X-Client-Net') || 'unknown', code: req.headers.get('X-Room-Code') || null, at: Date.now()})
@@ -146,8 +152,9 @@ export class Room extends DurableObject {
     if (!was && (ws.deserializeAttachment() ?? {}).uid) await this.schedule()
     await this.reap()
   }
-  async webSocketClose(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
-  async webSocketError(ws) { await this.run(() => this.core.closed(this.conn(ws))) }
+  // (and the room's alarm set again if a refused write left it with none: see schedule)
+  async webSocketClose(ws) { await this.run(() => this.core.closed(this.conn(ws))); await this.schedule() }
+  async webSocketError(ws) { await this.run(() => this.core.closed(this.conn(ws))); await this.schedule() }
 
   // A connection that hasn't said hello yet is closed if it doesn't within HELLO_MS: by a timer
   // in memory, not the alarm. Setting an alarm is billed as a row written, and a stranger's
@@ -183,7 +190,8 @@ export class Room extends DurableObject {
   // billed as a row written, so an alarm already due by then isn't set again, and a new
   // connection to a room already sweeping waits for that sweep (within SWEEP_MS) rather than one
   // of its own. Connections that haven't said hello have a timer of their own (helloCheck).
-  // Never throws: a refused write leaves the alarm as it was.
+  // Never throws, but from the alarm: a refused write leaves the alarm as it was, and the alarm it
+  // was setting the next one from has been used, so it fails for the runtime to run it again.
   async schedule(fromAlarm = false) {
     try {
       const now = Date.now()
@@ -203,7 +211,7 @@ export class Room extends DurableObject {
       const cur = fromAlarm ? null : await this.ctx.storage.getAlarm()
       if (cur != null && (cur <= want || (!fromAlarm && cur <= now + SWEEP_MS))) return
       await this.ctx.storage.setAlarm(want)
-    } catch (err) { console.warn('alarm not set', err?.message) }
+    } catch (err) { console.warn('alarm not set', err?.message); if (fromAlarm) throw err }
   }
   // Close connections that went quiet: opened but never said hello (a stranger's idle socket,
   // closed so it costs nothing), or a phone that went to sleep without closing its connection
@@ -223,7 +231,7 @@ export class Room extends DurableObject {
   async alarm() {
     const now = Date.now()
     await this.reap(true)
-    this.ensure()
+    this.ensure(false)
     const open = this.ctx.getWebSockets().filter(ws => (ws.deserializeAttachment() ?? {}).uid || now - ((ws.deserializeAttachment() ?? {}).at ?? 0) < HELLO_MS - 1000)
     if (!open.length && this.core.expired()) {
       // (counted as it was at the end: how many played it, and for how long)
@@ -234,7 +242,8 @@ export class Room extends DurableObject {
     }
     await this.schedule(true)
   }
-  async retryAlarm() { try { await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000) } catch {} }
+  // (refused too: the alarm fails, for the runtime to run it again)
+  async retryAlarm() { await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000) }
 }
 
 // Limits per network, saved in the limiter's own storage (it's unloaded when idle, and in-memory

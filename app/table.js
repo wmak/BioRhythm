@@ -10,11 +10,11 @@ import {bindHold, tileTap} from './input.js'
 import {lobbyByLink, onJoinTable, randomCode} from './lobby.js'
 import {renderHistory} from './log.js'
 import {openReset, openShare} from './menu.js'
-import {allPlayers, artOf, cmdLabel, goneSources, inGame, onlineUsers, tableSeatsOf} from './peers.js'
+import {allPlayers, artOf, cmdLabel, goneSources, inGame, onlineUsers, tableSeatsOf, worstCmdOf} from './peers.js'
 import {rowSpans, updatePoisonFlag} from './player.js'
 import {newGameLife} from './prefs.js'
 import * as St from './store.js'
-import {closeRoom, keepAwake, networkDown, openRoom, releaseWake, room, roomCode, roomUrl, selfUserId, sendAdjust, sendOp, setRoomCode} from './sync.js'
+import {closeRoom, keepAwake, networkDown, noteLeft, openRoom, releaseWake, room, roomCode, roomUrl, selfUserId, sendAdjust, sendOp, setRoomCode} from './sync.js'
 
 // ---------- Table display ----------
 // A phone that sits in the middle of the table: hosts the game, shows every player's life,
@@ -162,6 +162,7 @@ export async function leaveTable({leave = true, forget = true} = {}) {
     await new Promise(r => setTimeout(r, ms(300))) // let the last changes go out before the goodbye
   }
   const code = roomCode
+  if (leave) noteLeft(code) // (another tab with this game open leaves it too)
   if (forget) {
     store.del('biorhythm:tableRoom')
     store.del(layoutKey())
@@ -330,7 +331,7 @@ export function renderTable() {
         renderArtStrip(bg, thumbs)
         tile.append(bg)
       }
-      const lethal = Object.values(p.cmd || {}).flat().some(v => v >= CMD_LETHAL) || p.poison >= POISON_LETHAL
+      const lethal = (!ledger() && worstCmdOf(p) >= CMD_LETHAL) || p.poison >= POISON_LETHAL
       const nm = document.createElement('div'); nm.className = 'seat-name'; nm.textContent = p.name
       const lf = document.createElement('div'); lf.className = 'seat-life' + (p.life <= 0 || lethal ? ' dead' : ''); lf.textContent = p.life
       tile.append(lf)

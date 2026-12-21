@@ -1141,3 +1141,26 @@ test('the table shows the whole code, and a join QR in the middle until the game
   await expect(t.locator('.seat-life').first()).toHaveText('20')
   await expect(qr).toBeVisible()
 })
+
+test('a roll made while another phone has a sheet open shows over that sheet, and stays when it closes', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
+  const code = await host(a)
+  // Real speed: the result stays over the screen long enough to look at
+  await a.goto(`/?testroom&speed=1#${code}`)
+  await b.goto(`/?testroom&speed=1#${code}`)
+  await expect(card(a, 'Ben')).toBeVisible()
+  await expect(card(b, 'Ann')).toBeVisible()
+  await b.evaluate(() => document.querySelector('#hist-sheet').showModal()) // Ben reads the Log
+  await a.locator('#rng-open').click()
+  await a.locator('#rng-dice [data-sides="20"]').click()
+  await expect(b.locator('#roll-show')).toBeVisible()
+  // On top, and the one a tap there reaches (not the Log under it)
+  const onTop = () => b.evaluate(() => {
+    const r = document.querySelector('#roll-show').getBoundingClientRect()
+    return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#roll-show')
+  })
+  expect(await onTop()).toBe(true)
+  await b.evaluate(() => document.querySelector('#hist-sheet').close())
+  await expect(b.locator('#roll-show')).toBeVisible()
+  expect(await onTop()).toBe(true)
+})
