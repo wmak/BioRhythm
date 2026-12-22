@@ -56,7 +56,7 @@ Needs the server deployed first (new `order` control, `spin` on rolls, a pick af
 - **Demo:** `node scripts/demo-server.mjs` (port 8090, live reload), then http://localhost:8090/split.html for the table and two players side by side, or `?demo` / `?demo=table`. `npm run demo` opens phone-sized windows (macOS). The demo's game lives in the demo server (`scripts/demo-bots.mjs`) and persists between page loads. On a real phone: reach the demo server through an https address that forwards to it (a tunnel or reverse proxy) and start it with `DEMO_ORIGINS=<that address>` (https only; the `/__demo/*` test endpoints stay this machine's only). Its pages carry a `biorhythm-dev-server` meta tag, so the app treats them as local (demo, `?debug`, the demo server's sync over `wss`); the real site never has it.
 - **`?debug`** (demo-server pages only): a readout of the page size, safe areas and recent events (`app/debug.js`).
 - **npm lockfile:** never commit one that points at a private registry mirror. Regenerate it in a clean folder with `--registry=https://registry.npmjs.org/` and check it names no other registry.
-- **Sentry** (`sentry.js`): off locally, in the demo and in tests (`?sentry` to try it). No names are sent, and room codes are stripped.
+- **Sentry** (`sentry.js`): off locally, in the demo and in tests (`?sentry` to try it). No names are sent, and room codes are stripped. Users are counted by a random id per browser (`biorhythm:sentryDevice`). The release is `release.js`, stamped with the commit's UTC time by `.githooks/pre-commit` (`scripts/stamp-release.sh`): commits made without the hooks keep the last one.
 
 ## William's preferences
 

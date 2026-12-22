@@ -1,4 +1,7 @@
 #!/bin/bash
-# Git pre-commit hook: same checks as Claude's hook. Activate once this folder is a git repo:
+# Git pre-commit hook: same checks as Claude's hook, then the release Sentry reports is stamped
+# (scripts/stamp-release.sh). Activate once this folder is a git repo:
 #   git config core.hooksPath .githooks
-exec "$(git rev-parse --show-toplevel)/scripts/precommit.sh"
+root="$(git rev-parse --show-toplevel)"
+"$root/scripts/precommit.sh" || exit $?
+"$root/scripts/stamp-release.sh"

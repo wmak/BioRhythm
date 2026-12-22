@@ -5,6 +5,9 @@
 //   send nothing and never load the SDK; add ?sentry to a local URL to try it out.
 // - No personal data: no IP-based user, no player names, and the room code (the #CODE in the
 //   address, which is all anyone needs to join a game) is stripped from everything sent.
+// - Users are counted by a random id this browser makes up for itself (DEVICE_KEY), kept only
+//   in its own storage: not the game's player id, a name, a room or anything else about it.
+// - release: the commit that shipped the page (release.js, stamped at each commit).
 // - window.obs is what the app uses: obs.log(level, message, attrs), obs.error(err, attrs),
 //   obs.span(name, attrs, fn). All three are safe no-ops when Sentry is off or blocked.
 (() => {
@@ -61,6 +64,19 @@
     return event
   }
 
+  // This browser's own random id, made the first time Sentry runs here (none if storage is off)
+  const DEVICE_KEY = 'biorhythm:sentryDevice'
+  const device = () => {
+    try {
+      let id = localStorage.getItem(DEVICE_KEY)
+      if (!/^[0-9a-f]{24}$/.test(id ?? '')) {
+        id = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
+        localStorage.setItem(DEVICE_KEY, id)
+      }
+      return id
+    } catch { return null }
+  }
+
   const tag = document.createElement('script')
   tag.src = SDK
   tag.integrity = SDK_HASH
@@ -71,6 +87,10 @@
     Sentry.init({
       dsn: DSN,
       environment: local ? 'development' : 'production',
+      ...(typeof self.RELEASE === 'string' ? {release: self.RELEASE} : {}),
+      // (ip_address null: without it the SDK asks Sentry to fill in the sender's address on
+      // sessions, even with sendDefaultPii off)
+      initialScope: {user: {...(device() ? {id: device()} : {}), ip_address: null}},
       sendDefaultPii: false,
       integrations: [
         Sentry.browserTracingIntegration(),
@@ -90,6 +110,11 @@
         for (const k of ['from', 'to', 'url']) if (b.data?.[k]) b.data[k] = noCode(b.data[k])
         return b
       },
+    })
+    // Sessions (crash-free rates per release) go without the request to record the sender's
+    // address: the SDK adds it to every session, whatever sendDefaultPii says (this runs after it)
+    Sentry.getClient()?.on?.('beforeSendSession', session => {
+      if ('aggregates' in session) { if (session.attrs) delete session.attrs.ip_address } else session.ipAddress = undefined
     })
     removeEventListener('error', early)
     removeEventListener('unhandledrejection', early)
