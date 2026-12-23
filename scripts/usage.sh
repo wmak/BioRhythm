@@ -5,7 +5,7 @@
 # reports: daily (default: games made, players joining, resets, games ended, per day),
 #          games (games ended: how many players, phones and tables, and how long they lasted),
 #          tables (how many players joined with a phone or as a table display)
-# Needs, in the environment (never in the repo):
+# Needs jq, and in the environment (never in the repo):
 #   CLOUDFLARE_ACCOUNT_ID  the account's id (npx wrangler whoami shows it)
 #   CLOUDFLARE_API_TOKEN   an API token with Account > Account Analytics > Read
 #                          (dash.cloudflare.com > My Profile > API Tokens > Create Token)
@@ -16,6 +16,7 @@ days=${1:-30}
 report=${2:-daily}
 : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID (npx wrangler whoami shows it)}"
 : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN (a token with Account Analytics Read)}"
+command -v jq >/dev/null || { echo "needs jq (https://jqlang.org)" >&2; exit 2; }
 [[ $days =~ ^[0-9]+$ ]] || { echo "days must be a number" >&2; exit 2; }
 since="timestamp > NOW() - INTERVAL '$days' DAY"
 case $report in
@@ -33,6 +34,11 @@ case $report in
     FROM biorhythm_usage WHERE blob1 = 'join' AND $since GROUP BY joined_as ORDER BY n DESC" ;;
   *) echo "unknown report: $report (daily, games or tables)" >&2; exit 2 ;;
 esac
-curl -sS --fail-with-body "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/analytics_engine/sql" \
-  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" --data-binary "$sql FORMAT PrettyCompact"
-echo
+# FORMAT JSON (the API takes no Pretty* format): a tab-separated table, a header line first.
+# A bad query is answered in plain text, not JSON: that is shown as it came
+body=$(curl -sS "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/analytics_engine/sql" \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" --data-binary "$sql FORMAT JSON")
+if ! jq -e 'type == "object" and has("data")' <<<"$body" >/dev/null 2>&1; then
+  printf '%s\n' "$body" >&2; exit 1
+fi
+jq -r '(.meta | map(.name)) as $c | ($c | @tsv), (.data[] | [.[$c[]]] | @tsv)' <<<"$body"
