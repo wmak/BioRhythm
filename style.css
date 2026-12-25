@@ -630,7 +630,11 @@ button.danger-solid { background: #000; color: var(--danger); border: 1.5px soli
 #table .bar #t-share { margin-right: auto; }
 
 /* ---------- Table as a life counter ---------- */
-.seats .seat { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+/* (touch-action none: several people touch the table at once, and nothing here scrolls. A slide the
+   browser took for a scroll would stop it reporting the others' fingers until that one lifts, and
+   on an iPad two people's hands would zoom the page) */
+.seats { touch-action: none; }
+.seats .seat { user-select: none; -webkit-user-select: none; }
 .seat-h { position: absolute !important; top: var(--life-mid, 50%); transform: translateY(-50%); font-size: calc(var(--fit, 160px) * .14); color: rgba(255,255,255,.25); pointer-events: none; }
 /* How much the life just changed by: on the side that changes it that way (− on the left, + on the
    right, where the faint − and + are, which it covers while it's there), level with the number */
@@ -1043,8 +1047,13 @@ body.poison-on .poison-start { display: none; }
 /* A partner's counter holds its name over the number: a full tap's height, so the row grows
    (where the screen has the room: a short phone must still fit everything without scrolling) */
 @media (min-height: 700px) { .dealt .me-cmdbox .cmd-cell.two .cmd-chip, .dealt .cmd-cell.partners .cmd-chip { min-height: 44px; } }
-/* One view at a time; folded, only the header shows */
-.dealt.view-dealt .cmd-taken-slot, .dealt:not(.view-dealt) .dealt-grid { display: none !important; }
+/* One view at a time, but both laid out in the same place: the card is as tall as the taller of
+   the two, so it doesn't jump when switching (a partner opponent's pair of counters on Taken, my
+   own partners' on Dealt). The shorter view's tiles grow to fill it. Folded, only the header shows */
+.dealt:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.dealt .cmd-taken-slot, .dealt .dealt-grid { grid-area: 3 / 1; }
+.dealt .cmd-taken-slot { display: grid; }
+.dealt.view-dealt .cmd-taken-slot, .dealt:not(.view-dealt) .dealt-grid { visibility: hidden; }
 .dealt.collapsed :is(.dealt-grid, .cmd-hint, .cmd-taken-slot) { display: none !important; }
 .dealt .me-cmdbox { width: 100%; margin: 0; padding: 0; border: 0; background: none; }
 .dealt .cmdbox-title { display: none; }
@@ -1155,6 +1164,7 @@ input.colour-input { width: 1px !important; height: 1px !important; min-height: 
 #lobby.by-link #new-card, #lobby.by-link .by-link-hide { display: none; }
 #lobby:not(.by-link) .by-link-show { display: none; }
 .link-btn { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 14px; min-height: 44px; }
+#back-code { white-space: nowrap; } /* (never broken at its dash) */
 /* Fold chevrons: a slightly wider arrow drawn in CSS (the ▾ character was small and narrow) */
 .extra-toggle .chev {
   flex: none; width: 16px; height: 8px; font-size: 0; background: currentColor;

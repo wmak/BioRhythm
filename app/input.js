@@ -20,6 +20,12 @@ export const tileTap = (box, angle, apply) => bindHold(box, e => {
   const tax = tile.id.match(/tax(\d)$/)
   return () => apply(tax ? {kind: 'tax', i: +tax[1], d: 2 * sign} : {kind: 'poison', d: sign})
 })
+// A finger that slid this far before it lifted was swiping, not tapping. Where the browser takes
+// slides for scrolling it cancels them itself; on the table's seats it leaves them to us (see
+// touch-action in style.css).
+const SWIPE_PX = 40
+const slid = (e, from) => Math.hypot(e.clientX - from.x, e.clientY - from.y) >= SWIPE_PX
+export const swiped = (e, from) => ['touch', 'pen'].includes(e.pointerType) && slid(e, from)
 // Tap for 1, hold for HOLD_STEP repeated. One finger at a time, unless multi: then each finger
 // holds on its own (the table phone, where several people tap their own seats at once).
 export function bindHold(el, pick, {multi = false} = {}) {
@@ -53,7 +59,7 @@ export function bindHold(el, pick, {multi = false} = {}) {
     const h = holds.get(k)
     holds.delete(k)
     stop(h)
-    if (!h.held) h.apply(1)
+    if (!h.held && !swiped(e, h)) h.apply(1)
   })
   // A finger that moves a little is taken by the browser as the start of a pan (touch-action:
   // manipulation), which cancels the pointer though nothing scrolls (and Firefox cancels a long
@@ -81,21 +87,30 @@ export function bindHold(el, pick, {multi = false} = {}) {
       t.target.addEventListener('touchcancel', touchCancel)
     }
   }, {passive: true})
-  const mine = t => [...cancelled].find(h => h.tid === t.identifier)
+  // A hold still running when its finger's touch ends never heard its up or cancel (a redraw had
+  // removed the element it went to): it ends here too, or it would go on with nobody touching
+  const mine = t => {
+    const lost = [...holds].find(([, h]) => h.tid === t.identifier)
+    if (lost) { holds.delete(lost[0]); return lost[1] }
+    return [...cancelled].find(h => h.tid === t.identifier)
+  }
   function touchEnd(e) {
     for (const t of e.changedTouches) {
       const h = mine(t)
       if (!h) continue
       cancelled.delete(h)
       stop(h)
-      if (!h.held && away(t, h) < 40) h.apply(1)
+      if (!h.held && !slid(t, h)) h.apply(1)
     }
   }
   function touchCancel(e) { for (const t of e.changedTouches) { const h = mine(t); if (h) { cancelled.delete(h); stop(h) } } }
   window.addEventListener('touchend', touchEnd)
   window.addEventListener('touchcancel', touchCancel)
   window.addEventListener('scroll', drop, true)
-  window.addEventListener('blur', drop)
-  document.addEventListener('visibilitychange', drop)
+  // Gone from the page: another window with a mouse button still held (its up goes there; a touch
+  // ends where it began), or the screen off. No up may ever come, so nothing goes on.
+  const gone = which => { drop(); for (const [k, h] of holds) if (which(h)) { stop(h); holds.delete(k) } }
+  window.addEventListener('blur', () => gone(h => h.tid === undefined))
+  document.addEventListener('visibilitychange', () => gone(() => true))
   el.addEventListener('contextmenu', e => e.preventDefault())
 }

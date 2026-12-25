@@ -2,28 +2,129 @@
 # Git pre-push hook: before a push to main that changes server/, deploy the sync server from the
 # commit being pushed. The server goes live first and GitHub Pages republishes the site after the
 # push, so the site never runs ahead of the server. If the deploy fails, the push is stopped.
+# Only a push to the repository the site is published from deploys, and a dry run never does.
 # Skip it once with: SKIP_WORKER_DEPLOY=1 git push
+# The next push to main then deploys it, even if that one leaves server/ alone.
 root=$(git rev-parse --show-toplevel)
+# Two notes, in the git folder that all worktrees share: the commit whose deploy was skipped, until a
+# deploy has it (scripts/deploy-worker.sh clears it too), and the last commit this hook deployed, with
+# the one that was main's then.
+shared=$(git rev-parse --git-common-dir)
+skipped=$shared/worker-deploy-skipped deployed=$shared/worker-deployed
 is_zero() { [[ $1 =~ ^0+$ ]]; }
-deploy=
+say() { echo "pre-push: $*" >&2; }
+
+# The owner/name of a repository on GitHub, in lower case, from any form of its address: https or
+# ssh, with or without a user or token, a port and .git. Any host with github in it counts, because
+# ssh.github.com is GitHub too, and so is a name for it in ~/.ssh/config, such as github-work.
+# Nothing for an address anywhere else.
+github() {
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | sed -E -n -e 's,/*$,,' -e 's,\.git$,,' \
+    -e 's,^[a-z+]+://([^/]*@)?[^/@:]*github[^/@:]*(:[0-9]+)?/+([^/]+/[^/]+)$,\3,p' \
+    -e 's,^([^/@:]*@)?[^/@:]*github[^/@:]*:/*([^/]+/[^/]+)$,\2,p'
+}
+
+# Is this address the repository the site is published from? That's the one on GitHub this checkout
+# calls origin: github.com/wmak/BioRhythm, or your own if you run your own copy. It counts under
+# another name too, or pushed to by its address. Never print an address: there may be a token in it.
+published() {
+  local to url
+  to=$(github "$1")
+  [ -n "$to" ] || return 1
+  for url in $(git remote get-url --all origin 2>/dev/null; git remote get-url --push --all origin 2>/dev/null); do
+    [ "$(github "$url")" = "$to" ] && return 0
+  done
+  return 1
+}
+
+# Is this git push --dry-run? Git runs this hook then too, and doesn't say so. But the git that runs
+# it is the parent process, and its command line shows it (with any alias already spelled out).
+# If that can't be read, this counts as a real push: a deploy too many does less harm than one too
+# few. So nothing after a push option (-o) counts either: its text can hold anything, even " -n ",
+# and ps doesn't show where it ends.
+dry_run() {
+  local words word push= dry=
+  read -r -a words <<<"$(ps -ww -o args= -p "$PPID" 2>/dev/null)"
+  for word in "${words[@]}"; do
+    if [ -z "$push" ]; then [ "$word" = push ] && push=1; continue; fi
+    case $word in
+      --dr*) dry=1 ;;                                     # git takes a shortened --dry-run too
+      --no-dr*) dry= ;;
+      --|--pu*|--rece*|--e*) break ;;                     # only names from here, or free text
+      --*) ;;
+      -*o*) [[ ${word%%o*} == *n* ]] && dry=1; break ;;   # -no text is -n -o text, -on isn't
+      -*n*) dry=1 ;;
+    esac
+  done
+  [ -n "$dry" ]
+}
+
+# Was the push that deployed last refused after that? It can be: GitHub may protect main, or main may
+# have moved during the deploy. Then the live server isn't main's, and the next push has to put that
+# right even if it leaves server/ alone. If the push went through, main has its commit now. That says
+# nothing about one that was forced, to go back to an older commit: main had that all along. If that
+# one went through, the commit main was at before is gone.
+refused() {
+  local last before
+  [ -e "$deployed" ] || return 1
+  read -r last before <"$deployed"
+  git diff --quiet "$last" "$commit" -- server/ 2>/dev/null && return 1
+  ! has "$tip" "$last" || { has "$tip" "$before" && ! has "$last" "$before"; }
+}
+has() { git merge-base --is-ancestor "$2" "$1" 2>/dev/null; }   # does the history of commit $1 have $2?
+
+commit= tip=                                              # what main will be, and what it is there now
 while read -r local_ref local_sha remote_ref remote_sha; do
-  [ "$remote_ref" = refs/heads/main ] || continue
-  is_zero "$local_sha" && continue                        # deleting main: nothing to deploy
-  git ls-tree -d --name-only "$local_sha" server | grep -q . || continue   # no server/ in it
-  if is_zero "$remote_sha" || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    deploy=$local_sha                                     # main's old tip unknown here: deploy to be safe
-  elif [ -n "$(git diff --name-only "$remote_sha" "$local_sha" -- server/)" ]; then
-    deploy=$local_sha
-  fi
+  [ "$remote_ref" = refs/heads/main ] && commit=$local_sha tip=$remote_sha
 done
-[ -z "$deploy" ] && exit 0
-if [ -n "${SKIP_WORKER_DEPLOY:-}" ]; then
-  echo "pre-push: server/ changed, but SKIP_WORKER_DEPLOY is set, so the sync server was not deployed" >&2
+[ -z "$commit" ] && exit 0                                # main isn't in this push
+is_zero "$commit" && exit 0                               # deleting main: nothing to deploy
+
+unseen=
+if is_zero "$tip"; then
+  why='main is new there'
+elif ! git cat-file -e "$tip^{commit}" 2>/dev/null; then
+  why='server/ may have changed' unseen=1
+elif ! git diff --quiet "$tip" "$commit" -- server/; then
+  why='server/ changed'
+elif [ -e "$skipped" ]; then
+  why='an earlier push left server/ undeployed'
+elif refused; then
+  why="the server deployed last from here isn't main's"
+else
   exit 0
 fi
-echo "pre-push: server/ changed, deploying the sync server before pushing…" >&2
-if ! "$root/scripts/deploy-worker.sh" "$deploy" >&2; then
-  echo "pre-push: the sync server deploy failed, so the push was stopped." >&2
-  echo "pre-push: fix it and push again, or push without deploying: SKIP_WORKER_DEPLOY=1 git push" >&2
+
+if ! published "$2"; then
+  say "$why, but this push doesn't go to the repository the site is published from (origin, on GitHub), so the sync server was not deployed"
+  exit 0
+fi
+if [ -n "$unseen" ]; then
+  # Unless it's forced, git refuses this push too, but only after this hook. Deployed now, an older
+  # server would replace the one those commits brought, and stay: once they're fetched, server/ is
+  # the same here as in main
+  say "main has commits there that this checkout doesn't have, so nothing was deployed and the push was stopped."
+  say "fetch them first (git fetch origin main), then push again"
   exit 1
 fi
+if ! git ls-tree -d --name-only "$commit" server | grep -q .; then
+  say "$why, but there's no server/ in this commit, so nothing was deployed"
+  exit 0
+fi
+if [ -n "${SKIP_WORKER_DEPLOY:-}" ]; then
+  dry_run || echo "$commit" > "$skipped"
+  say "$why, but SKIP_WORKER_DEPLOY is set, so the sync server was not deployed. The next push to main from here will do it"
+  exit 0
+fi
+if dry_run; then
+  say "$why, so a real push would deploy the sync server first. This dry run deployed nothing"
+  exit 0
+fi
+say "$why, deploying the sync server before pushing…"
+if ! "$root/scripts/deploy-worker.sh" "$commit" >&2; then
+  say "the sync server deploy failed, so the push was stopped."
+  say "fix it and push again, or push without deploying: SKIP_WORKER_DEPLOY=1 git push"
+  exit 1
+fi
+rm -f "$skipped"
+echo "$commit $tip" > "$deployed"

@@ -6,8 +6,8 @@ import {renderArtStrip} from './art.js'
 import {applyFirstMarks, openRng} from './dice.js'
 import {ask} from './ask.js'
 import {$, CMD_LETHAL, COLORS, DEFAULT_LIFE, POISON_LETHAL, artBg, demo, ms, showCode, store, touchRoom} from './env.js'
-import {bindHold, tileTap} from './input.js'
-import {lobbyByLink, onJoinTable, randomCode} from './lobby.js'
+import {bindHold, swiped, tileTap} from './input.js'
+import {lobbyByLink, onJoinTable, randomCode, wantTable} from './lobby.js'
 import {renderHistory} from './log.js'
 import {openReset, openShare} from './menu.js'
 import {allPlayers, artOf, cmdLabel, goneSources, inGame, onlineUsers, tableSeatsOf, worstCmdOf} from './peers.js'
@@ -128,7 +128,10 @@ export function startTable(code, startLife, {rejoin = false} = {}) {
   sentOrder = '' // (a new game hasn't been told the seating, even if it's the same as the last one's)
   setRoomCode(code)
   history.replaceState(null, '', '#' + code)
-  if (!demo) store.set('biorhythm:tableRoom', code) // a demo visit never changes what a real table phone reopens as
+  if (!demo) { // a demo visit never changes what a real table phone reopens as, or joins as
+    store.set('biorhythm:tableRoom', code)
+    wantTable(true) // (one that started the game itself hasn't used the Join tab's toggle)
+  }
   const saved = store.get(layoutKey(), {})
   // (an empty place stays where it was: the facing of each place is kept by its number)
   seats = Array.isArray(saved.seats) ? saved.seats.map(x => typeof x === 'string' ? x : null) : []
@@ -602,13 +605,16 @@ for (const k of [0, 1]) {
 $('seat-panel-close').onclick = () => { $('seat-overlay').hidden = true; editSeat = null }
 // The ⚔ button on a seat, or its commander damage map: delegated, so a redraw between finger down
 // and up can't eat the tap
-export let seatMoreDown = null
-$('seats').addEventListener('pointerdown', e => { seatMoreDown = e.target.closest('.seat-more, .cmd-map-slot')?.dataset.id ?? null })
+export let seatMoreDown = null // {id, x, y}: whose, and where the finger went down
+$('seats').addEventListener('pointerdown', e => {
+  const id = e.target.closest('.seat-more, .cmd-map-slot')?.dataset.id
+  seatMoreDown = id ? {id, x: e.clientX, y: e.clientY} : null
+})
 window.addEventListener('pointerup', e => {
-  const id = seatMoreDown
+  const down = seatMoreDown
   seatMoreDown = null
-  if (!id || !e.target.closest?.('#seats')) return
-  openSeatPanel(id)
+  if (!down || !e.target.closest?.('#seats') || swiped(e, down)) return
+  openSeatPanel(down.id)
   // The tap's click comes after this and would land on whatever part of the panel is now under
   // the finger (e.g. "add poison"), so swallow it
   const eat = ev => { ev.stopPropagation(); ev.preventDefault() }
@@ -774,7 +780,7 @@ new ResizeObserver(sizeSoon).observe($('seats'))
 
 $('create-table').onclick = () => startTable(randomCode(), newGameLife)
 // Join with the toggle on "Table display" (app/lobby.js)
-onJoinTable(code => startTable(code, null, {rejoin: true})) // (pressing Join is choosing to come back, if removed)
+onJoinTable((code, opts = {rejoin: true}) => startTable(code, null, opts)) // (pressing Join is choosing to come back, if removed)
 $('t-share').onclick = () => openShare()
 $('t-seats').onclick = () => {
   arranging = !arranging; swapFrom = null; renderTable()

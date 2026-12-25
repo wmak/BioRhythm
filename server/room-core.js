@@ -27,13 +27,17 @@
 //     phone reconnecting by itself is refused (kicked {away: true}), and the phone asks them.
 //          first on every connection. create: start this game. resume: join it, or bring it
 //          back from seed (this phone's copy) if it has expired.
-//          seed: {game: {id, run, start, ledger, seq}, players, log: [recent lines, without s]}
-//   ops {ops: [{id, to, kind, d, set?, src?, i?, base, tt}]} changes to anyone's counters
+//          seed: {game: {id, run, start, ledger, seq, rewind}, players, log: [recent lines, without s]}
+//   ops {ops: [{id, to, kind, d, set?, src?, i?, base, run?, tt}]} changes to anyone's counters
+//          base: the number of the reset, revert or restore it was made after (or the id of the
+//          sender's own). run: the run of the game it was made in, whose number base is: the game
+//          may have come back from a copy since (see baseOf in game.js)
 //   profile {profile} · break {on} · call {to} · push {endpoint} · mode {ledger} · roll {sides, count?, spin?} · pick {mode, asker?} · order {ids} (a table's seating, clockwise)
-//   reset {start} · revert {to} · restore {to}   (to: a Log event's number)
-//   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, leaveId, ops?} on a
-//   connection of its own. The player (with a table's seats) leaves as with leave; the answer is
-//   always bye, then the room closes the connection (see bye).
+//   reset {start, base?, run?} (as a change's) · revert {to} · restore {to}   (to: a Log event's number)
+//   Saying goodbye after leaving while offline: hello {pv, secret, bye: true, as?, leaveId, ops?} on
+//   a connection of its own. The player (with a table's seats) leaves as with leave; the answer is
+//   always bye, then the room closes the connection (see bye). as: what it was as it left (the
+//   room may not have heard: a tablet opened offline as a player, and left, was last its table).
 //   seat {act: add|rename|color|remove, seat?, name?, color?}   a table's own seats
 //   kick {to} · leave {ops?}   (ops: the leaver's changes still on their way, carried out first)
 //   Every message but ops and hello carries an id (as a change does). The room answers it with an
@@ -205,7 +209,7 @@ export class RoomCore {
     if (st.caps && typeof st.caps === 'object') this.caps = st.caps
     if (!this.rowBudget && Number.isFinite(st.rows?.left) && Number.isFinite(st.rows?.at)) this.rowBudget = {left: st.rows.left, at: st.rows.at}
     this.g = new Game({game: st.game, players: st.players, log, floor: st.floor ?? null, ids: st.ids ?? {}, rew: st.rew ?? {}, no: st.no && typeof st.no === 'object' && !Array.isArray(st.no) ? st.no : {}, push: st.push ?? {},
-      prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched})
+      prev: st.prev ? {...st.prev, log: prevLog} : null, built: st.built ?? null, untouched: !!st.untouched, carried: Array.isArray(st.carried) ? st.carried : []})
     if (this.groupMs) this.g.groupMs = this.groupMs
     return this.g
   }
@@ -294,7 +298,7 @@ export class RoomCore {
         // (written last, with the rows this save spends already taken from the budget, so a room
         // waking from hibernation doesn't start with a full one, see ROWS)
         const rows = {left: this.rowsLeft() - writes.size - 1, at: this.now()}
-        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, no: s.no ?? {}, push: s.push ?? {}, built: s.built ?? null, untouched: !!s.untouched, caps: this.caps, rows,
+        want('state', {game: s.game, players: s.players, floor: s.floor, ids: s.ids, rew: s.rew, no: s.no ?? {}, push: s.push ?? {}, built: s.built ?? null, untouched: !!s.untouched, ...(s.carried?.length ? {carried: s.carried} : {}), caps: this.caps, rows,
           prev: s.prev ? {id: s.prev.id, start: s.prev.start, floor: s.prev.floor ?? null} : null})
       }
       const run = () => { for (const [k, w] of writes) { if (w) this.store.put(k, w.value, w.text); else this.store.delete(k) } }
@@ -487,12 +491,13 @@ export class RoomCore {
   }
   // A room brought back from a phone's copy, replaced by a newer copy: only while nothing at all
   // has happened in it (the copy would undo it), only by a later copy (seq), and never by a copy
-  // of this very room (a phone that connected after it came back carries its run). A copy without
-  // a run can't be told apart from this room's, so it never replaces it.
+  // of this very room (a phone that connected after it came back carries its run) or of one it
+  // replaced (whose lines went on from its own copy's). A copy without a run can't be told apart
+  // from this room's, so it never replaces it.
   newerCopy(seed) {
     const s = this.g.s, sg = seed?.game
     if (!s.untouched || !s.built || !sg || typeof sg !== 'object') return false
-    return typeof sg.run === 'string' && sg.run !== this.g.game.run && Number.isInteger(sg.seq) && sg.seq > s.built.seq
+    return typeof sg.run === 'string' && sg.run !== this.g.game.run && !s.built.over?.some(o => o.run === sg.run) && Number.isInteger(sg.seq) && sg.seq > s.built.seq
   }
 
   async hello(conn, m) {
@@ -531,7 +536,8 @@ export class RoomCore {
     }
     // Removed while away (asleep, offline): their phone reconnecting by itself doesn't bring them
     // back; it's told, and asks them. Phones from before pv 3 can't ask, so they come back as before
-    if (this.load() && this.g.player(uid)?.hidden && m.pv >= 3 && !m.rejoin) {
+    // (one that left as the table display wasn't removed by anyone: it's let in)
+    if (this.load() && this.g.player(uid)?.hidden && !this.g.player(uid).left && m.pv >= 3 && !m.rejoin) {
       this.send(conn, {type: 'kicked', away: true}); conn.close(4403, 'removed'); return
     }
     const now = this.now()
@@ -562,11 +568,12 @@ export class RoomCore {
       return limited((1 - this.cap('join').left) * CAPS.join.everyMs, 'joins')
     } else if (m.resume && this.newerCopy(m.seed) && this.cap('rewind').left >= 1 && this.rowsLeft() >= 1) {
       // Brought back from one phone's copy and nothing has happened since: a newer copy wins.
-      // Players the room had that the copy hasn't stay. Everyone connected gets the whole game
+      // Players the room had that the copy hasn't stay, and changes carried into the room from
+      // before it came back are carried into this one. Everyone connected gets the whole game
       // again, once it's stored (a save of its own, so it counts as a reset, see CAPS, and needs
       // the room's rows, see ROWS; past either the phone simply joins the game as it is).
       this.cap('rewind').left -= 1
-      this.g = Game.fromSeed(m.seed, now, this.g.players)
+      this.g = Game.fromSeed(m.seed, now, this.g)
       if (this.groupMs) this.g.groupMs = this.groupMs
       this.dirty.all = true; this.dirty.prev = true
       this.hold()
@@ -632,7 +639,7 @@ export class RoomCore {
     }
     if (this.isOld() || !this.load() || !this.g.player(uid)) return done()
     this.touch()
-    this.publish(null, uid, this.g.apply(uid, {type: 'leave', ...(okId(m.leaveId) ? {id: m.leaveId} : {}), ...(Array.isArray(m.ops) ? {ops: m.ops} : {})}, this.now()))
+    this.publish(null, uid, this.g.apply(uid, {type: 'leave', as: m.as, ...(okId(m.leaveId) ? {id: m.leaveId} : {}), ...(Array.isArray(m.ops) ? {ops: m.ops} : {})}, this.now()))
     // Still in the game on another connection (another tab): that one's out too
     const other = this.online().get(uid)
     // (told so first: a close alone is a dropped connection to a phone, which joins again)

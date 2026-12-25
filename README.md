@@ -24,8 +24,12 @@ often can't connect to each other directly.
 - If nobody has started the game you joined (a mistyped code, or everyone
   tapped Join), you're told so. You can still play there, and if the real game
   turns up, it takes over.
-- Refreshing keeps your game, and the screen stays awake while you play. Add the
-  page to your home screen to use it like an app.
+- Refreshing keeps your game, and the screen stays awake while you play (on an
+  iPhone or iPad, from your first tap after the page opens). Add the page to your
+  home screen to use it like an app.
+- If the app opens on its home page in the middle of a game, tap **Back to game
+  K7Q-M3X** there to go straight back in, with your totals. It's offered for a
+  day after you last used the game, unless you left it.
 
 ### Your life total
 
@@ -73,9 +77,12 @@ A phone in the middle of the table that shows every seat, each turned to face
 its player. It isn't a player itself.
 
 - **Host on a table phone** (Create tab) starts a new game on it. **Join as
-  table display** (Join tab) adds it to a game that's already running.
+  table display** (Join tab) adds it to a game that's already running. A device
+  that has been the table starts on **Table display** next time.
 - Seats without a phone work like a one-device life counter, and phones see
-  them too.
+  them too. **Exit** on the table takes them out of the game. If that device
+  joins as a player instead and leaves, they stay, and anyone can remove them
+  (tap the code at the top).
 - **Seats**: tap two seats to swap them, ⟳ to turn one, ✎ to rename one, and
   − / + to change how many there are (1 to 8).
 - The ⚔ ☠ button on a seat opens that player's commander damage, poison and
@@ -86,11 +93,13 @@ its player. It isn't a player itself.
 - **Dice**: coin, d4, d6, d8, d10, d12 or d20, plus a random opponent or a
   random player. Before anyone's life has changed, a random player means "who
   goes first". Every phone and the table show the same result at the same time.
-- **Breaks**: ⋯ → Take a break. Others can call you back once, and your phone
-  buzzes, beeps and, where allowed, shows a notification. Taking a break asks
-  to allow notifications and signs the phone up for a push, so the call-back
-  reaches it locked too, with the app paused ("You're being called back to the
-  table"). On an iPhone that needs the app added to the home screen.
+- **Breaks**: ⋯ → Take a break. It shows on your phone at once, and so does
+  **I'm back**, even with no connection; the others see it once you're connected
+  again. Others can call you back once, and your phone beeps, buzzes (iPhones
+  don't let web pages do that) and, where allowed, shows a notification. Taking
+  a break asks to allow notifications and signs the phone up for a push, so the
+  call-back reaches it locked too, with the app paused ("You're being called
+  back to the table"). On an iPhone that needs the app added to the home screen.
 
 ### Log, revert and reset
 
@@ -126,9 +135,10 @@ load the picture from there.
 - There's no account. Names, totals, Logs and commander art addresses pass
   through the sync server (Cloudflare) and are stored there while a game is in
   use; a game is deleted 24 hours after its last activity. Opening it later on
-  a phone that was in it starts it again with that phone's totals, and the
-  others rejoin with the same code. Anyone with a game's code can join it, and
-  any player can remove another (they can join again). The server only lets
+  a phone that was in it starts it again with that phone's totals and any
+  changes still waiting on it, and the others rejoin with the same code. Anyone
+  with a game's code can join it, and any player can remove another (they can
+  join again). The server only lets
   phones join games someone created. If a network enters too many wrong codes
   or starts too many games, new joins from it wait a minute; players already
   in a game are never affected.
@@ -137,9 +147,10 @@ load the picture from there.
 - Commander search sends only the typed text to Scryfall. Requests are
   throttled to Scryfall's limits.
 - The live site reports errors, logs and performance traces to
-  [Sentry](https://sentry.io). It sends no player names and no IP-based user,
-  and room codes are stripped from everything sent. Users are counted by a
-  random id each browser makes up for itself and keeps in its own storage.
+  [Sentry](https://sentry.io). Player names, room codes and commander searches
+  are taken out on the phone before anything is sent, and Sentry is told not to
+  record IP addresses. Users are counted by a random id each browser makes up
+  for itself and keeps in its own storage.
   Local copies, the demo (`?demo`) and the automated tests (`?testroom`) send
   nothing. See `sentry.js`.
   If an ad blocker stops these reports, the home page shows a small note; the
@@ -148,7 +159,9 @@ load the picture from there.
 ## Develop
 
 There's no build step for the app itself: `index.html` loads `app.js`, which
-loads the modules in `app/`.
+loads the modules in `app/`. If they can't start (a script from another version
+than the page, or one that didn't load), `index.html` reloads itself once, then
+shows a message with a Reload button.
 
 | File | What it holds |
 |---|---|
@@ -193,7 +206,7 @@ npm run serve      # or a plain local server: http://localhost:8080
 ### Test
 
 ```sh
-npm test           # syntax check, then the Playwright suite (about 10 seconds)
+npm test           # syntax check, then the Playwright suite (about 320 tests)
 npm run check      # syntax check only
 ```
 
@@ -252,8 +265,14 @@ their next break.
 After that it deploys itself: a `git push` to `main` that changes `server/`
 deploys the sync server first, from the commit being pushed, and stops the push
 if the deploy fails (`.githooks/pre-push`; set up once with
-`git config core.hooksPath .githooks` and `npx wrangler login`). Skip it once
-with `SKIP_WORKER_DEPLOY=1 git push`. By hand: `scripts/deploy-worker.sh HEAD`.
+`git config core.hooksPath .githooks` and `npx wrangler login`). That goes only
+for the repository on GitHub the site is published from (your checkout's
+`origin`): a push anywhere else, or `git push --dry-run`, deploys nothing and
+says so. If `main` there has commits you haven't fetched, the push is stopped
+before anything is deployed, so that an older server never goes live: fetch them
+first. To push without deploying: `SKIP_WORKER_DEPLOY=1 git push`. The next push
+to `main` from the same checkout then deploys it. By hand:
+`scripts/deploy-worker.sh HEAD`.
 
 The site: serve the repo root from GitHub Pages (Settings → Pages → Deploy from branch →
 `main` / root). `.nojekyll` is included. The service worker (`sw.js`) exists

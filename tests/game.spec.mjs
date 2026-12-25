@@ -95,6 +95,41 @@ test('reset asks first; Log revert and undoing a reset work for everyone', async
   await expect(myLife(b)).toHaveText('18')
 })
 
+test('the commander damage card keeps its height switching Taken and Dealt, whoever plays partners', async ({browser}) => {
+  const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben'), c = await phone(browser, 'Cat')
+  const code = await host(a, {life: 40})
+  await join(b, code)
+  await join(c, code)
+  const partners = async (p, n) => {
+    await openMenu(p)
+    await p.locator('#menu-look').click()
+    await p.locator(`#partners-look [data-n="${n}"]`).click()
+    await closeSheet(p, 'look-sheet')
+  }
+  const height = async view => {
+    await showCmd(a, view)
+    await expect(a.locator(view === 'taken' ? '#me-cmdbox' : '#dealt-grid')).toBeVisible()
+    return a.locator('#dealt').evaluate(el => el.getBoundingClientRect().height)
+  }
+  // Ben plays partners: two counters for him on Taken, one row on Dealt (Ann has one commander)
+  await partners(b, 2)
+  await expect(a.locator('#me-cmdbox .cmd-cell', {hasText: 'Ben'}).locator('.cmd-chip')).toHaveCount(2)
+  const taken = await height('taken')
+  expect(await height('dealt')).toBe(taken)
+  expect(await height('taken')).toBe(taken)
+  // Ann plays partners too, then only Ann: two counters per opponent on Dealt
+  await partners(b, 1)
+  await partners(a, 2)
+  await expect(a.locator('#me-cmdbox .cmd-cell', {hasText: 'Ben'}).locator('.cmd-chip')).toHaveCount(1)
+  await expect(a.locator('#dealt-grid .cmd-cell', {hasText: 'Cat'}).locator('.cmd-chip')).toHaveCount(2)
+  const dealt = await height('dealt')
+  expect(await height('taken')).toBe(dealt)
+  // … and the Dealt counters still take taps
+  await showCmd(a, 'dealt')
+  await tapHalf(a.locator('#dealt-grid .cmd-cell', {hasText: 'Cat'}).locator('.cmd-chip').first(), 'right', 2)
+  await expect(c.locator('#me-cmdbox .cmd-cell', {hasText: 'Ann'}).locator('.cmd-chip-val').first()).toHaveText('2')
+})
+
 test('commander damage taken and dealt, partners, lethal at 21', async ({browser}) => {
   const a = await phone(browser, 'Ann'), b = await phone(browser, 'Ben')
   const code = await host(a, {life: 40})

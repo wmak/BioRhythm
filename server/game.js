@@ -13,10 +13,13 @@
 //            (op.base) arrives too late and is dropped, as it would have been undone.
 //            mark: counts every change applied, so phones know when theirs has been saved
 //   players  {[id]: {kind: 'phone'|'table'|'seat', table?, name, color, commanders, cmdNames,
-//            art, life, cmd, poison, tax, brk, brkCalled, hidden, hiddenAt?, joined?, nextSeat?}}
+//            art, life, cmd, poison, tax, brk, brkCalled, hidden, hiddenAt?, joined?, nextSeat?,
+//            played?, left?}}
 //            joined: the game's seq when this player joined (its Log records from before are an
 //            earlier visit's, see recordAt). A table has counters too, kept in step with resets
 //            and reverts but never changed otherwise, so it has the game's if it turns into a phone.
+//            played: the name of a player who is a table now. left: hidden since they left as
+//            that table, not removed by anyone (see leave)
 //   log      the current game's events, oldest first (see ev below)
 //   prev     the game before the last reset {id, start, log, floor}, so a reset can be undone
 //   floor    {n, s} the counters at the oldest event dropped from a very long Log
@@ -24,8 +27,13 @@
 //            twice (an answer was lost) counts once
 //   rew      {[sender]: {[op id]: rewind}} where each of their resets and reverts landed, so
 //            their own taps right after one count as after it
-//   built    {run, seq} a game brought back from a phone's copy: the copy's run and last event
-//   untouched  true from being brought back until anything at all happens (see room-core hello)
+//   built    {run, seq, rewind?, over?} a game brought back from a phone's copy: the copy's run,
+//            last event and last reset, revert or restore, to judge changes made in that run by
+//            (see baseOf). over: [{run, rewind?}] the games it replaced (see room-core newerCopy),
+//            with a rewind if what was done in them counts here too
+//   untouched  true from being brought back until anything at all happens (see room-core hello),
+//            other than changes made before that, on their way since:
+//   carried  [{uid, op}] those, for a newer copy that replaces this one (see carry)
 //   push     {[id]: endpoint} where to send a phone a push when it's called back from a break
 //            (its browser's push service: see cleanPush). Kept here only, never sent to phones.
 //
@@ -59,6 +67,7 @@ export const CMD_MAX = 16 // commanders that have dealt damage to one player
 export const LIFE_MIN = 1, LIFE_MAX = 999
 export const WELCOME_LOG = 150, WELCOME_PREV = 25
 export const SEED_LOG = 100 // Log lines kept from a phone's copy when a game comes back
+const CARRIED_MAX = BUDGET // changes kept for a newer copy (see carry): few enough to make them all at once
 
 const ID_RE = /^[\w.-]{1,40}$/
 const KIND_OF = {life: 'l', cmd: 'c', poison: 'p', tax: 't'}
@@ -224,13 +233,10 @@ export class Game {
       if (p.hidden && this.shownCount() >= PLAYERS_MAX) return null
       // The same browser can be a player in one visit and the table display in another. Its
       // counters were kept in step with resets either way, so as a phone again it has this game's.
-      if (p.kind !== 'seat') {
-        p.kind = kind
-        if (kind === 'table' && !(Number.isInteger(p.nextSeat) && p.nextSeat > 0)) p.nextSeat = 1
-      }
+      this.turn(p, kind)
       if (isObj(profile)) Object.assign(p, cleanProfile(profile, p.kind))
       p.hidden = false
-      delete p.hiddenAt
+      delete p.hiddenAt; delete p.left
     } else {
       if (this.shownCount() >= PLAYERS_MAX || !this.makeRoom(out)) return null
       this.fresh(uid, {kind, ...cleanProfile(profile, kind), ...startCounters(this.game.start), brk: null, brkCalled: null, hidden: false, ...(kind === 'table' ? {nextSeat: 1} : {})})
@@ -246,6 +252,13 @@ export class Game {
     }
     return this.players[uid]
   }
+  // A phone that's the table display now, or the other way round
+  turn(p, kind) {
+    if (p.kind === 'seat') return
+    if (p.kind === 'phone' && kind === 'table') p.played = p.name
+    p.kind = kind
+    if (kind === 'table' && !(Number.isInteger(p.nextSeat) && p.nextSeat > 0)) p.nextSeat = 1
+  }
   // A new player (or seat). Records from an earlier visit under the same id (left, then joined
   // again) aren't theirs: joined marks where theirs start.
   fresh(id, p) {
@@ -254,6 +267,7 @@ export class Game {
   }
   shownCount() { return Object.values(this.players).filter(p => !p.hidden).length }
   seatsOf(table) { return Object.values(this.players).filter(p => p.kind === 'seat' && p.table === table && !p.hidden) }
+  seatIds(table) { return Object.keys(this.players).filter(k => this.players[k].kind === 'seat' && this.players[k].table === table) }
   // Room for one more: removed players are kept so they come back with their totals, but not
   // without end. The one removed longest ago is forgotten (if they come back, they start afresh).
   makeRoom(out) {
@@ -265,8 +279,9 @@ export class Game {
   }
   // Gone for good: a player (with a table's seats), what was remembered of their messages, and
   // the commander damage they dealt, from everyone's counters (the life it cost stays lost)
+  // (only a table's: one that's a player now leaves its seats, whose players are still at the table)
   forget(id, out) {
-    const gone = [id, ...Object.keys(this.players).filter(k => this.players[k].kind === 'seat' && this.players[k].table === id)]
+    const gone = [id, ...(this.player(id)?.kind === 'table' ? this.seatIds(id) : [])]
     for (const k of gone) {
       if (!own(this.players, k)) continue
       delete this.players[k]
@@ -299,8 +314,9 @@ export class Game {
   view(id) {
     const p = this.player(id)
     if (!p || p.hidden) return null
-    const {nextSeat, hidden, hiddenAt, joined, ...rest} = p
-    return copy(rest)
+    const {nextSeat, hidden, hiddenAt, joined, played, left, ...rest} = p
+    // (a table's played goes along for the phones' copies: the game may come back from one)
+    return copy(played && p.kind === 'table' ? {...rest, played} : rest)
   }
 
   // ---------- Messages ----------
@@ -322,7 +338,7 @@ export class Game {
         case 'break': res = this.setBreak(uid, !!msg.on, now, out); break
         case 'call': res = this.call(uid, msg.to, out); break
         case 'push': res = this.setPush(uid, msg.endpoint); break
-        case 'reset': res = this.rewindOp(uid, id, () => this.reset(uid, msg.start, now, out, msg.base), out); break
+        case 'reset': res = this.rewindOp(uid, id, () => this.reset(uid, msg.start, now, out, msg.base, msg.run), out); break
         case 'revert': res = this.rewindOp(uid, id, () => this.revert(uid, msg.to, now, out), out); break
         case 'restore': res = this.rewindOp(uid, id, () => this.restore(uid, msg.to, now, out), out); break
         case 'mode': this.game.ledger = !!msg.ledger; out.game = true; res = true; break
@@ -337,7 +353,7 @@ export class Game {
         }), out.players.add(uid), true) : 'invalid'; break
         case 'kick': res = this.kick(uid, msg.to, now, out); break
         // (with the leaver's changes still on their way, carried out first: leaving forgets them on their phone)
-        case 'leave': for (const op of (Array.isArray(msg.ops) ? msg.ops : []).slice(0, 50)) this.op(uid, op, now, out); res = this.leave(uid, out); break
+        case 'leave': for (const op of (Array.isArray(msg.ops) ? msg.ops : []).slice(0, 50)) this.op(uid, op, now, out); res = this.leave(uid, msg.as, now, out); break
         default: res = 'invalid'
       }
     } catch (err) {
@@ -352,7 +368,8 @@ export class Game {
       if (!out.acks.some(a => a.id === id)) out.acks.push(res === true ? {id, ok: true} : {id, ok: false, why: typeof res === 'string' ? res : 'invalid'})
     }
     // A game brought back from a copy stays replaceable by a newer copy only until anything happens
-    if (this.s.untouched && (out.players.size || out.log.length || out.removed.length || out.game || out.acks.some(a => a.ok && !a.dup))) this.s.untouched = false
+    // (for changes, see carry)
+    if (this.s.untouched && msg.type !== 'ops' && (out.players.size || out.log.length || out.removed.length || out.game || out.acks.some(a => a.ok && !a.dup))) this.settle()
     return out
   }
 
@@ -370,10 +387,11 @@ export class Game {
     // One player's commander damage comes from a bounded number of commanders
     if (op.kind === 'cmd' && !own(to.cmd, op.src) && Object.keys(to.cmd ?? {}).length >= CMD_MAX) return refuse('invalid')
     // Made before the latest reset or revert: it would have been undone, so it doesn't count
-    if (this.baseOf(uid, op.base) < this.game.rewind) return refuse('stale')
+    if (this.baseOf(uid, op.base, op.run) < this.game.rewind) return refuse('stale')
     // Too many too fast: the phone keeps it and sends it again later
     if (!this.spend(uid, op.to, now)) return refuse('busy')
     this.remember(uid, op.id)
+    this.carry(uid, op)
     const before = countersOf(to)
     const after = applyChange(to, change)
     this.game.mark++
@@ -393,11 +411,27 @@ export class Game {
     if (!source || source.kind === 'table') return false
     return src === uid || to === uid || this.player(uid)?.kind === 'table' || source.kind === 'seat'
   }
-  baseOf(uid, base) {
-    if (Number.isInteger(base)) return base
+  // run: the run of the game it was made in (older pages don't say). When that's another, this one
+  // has come back from a copy since, and base is a number of that run's. It counts if the copy was
+  // of that run (or this game replaced that one: its phone may not have heard) and nothing was
+  // reset, reverted or restored after it, in the copy or here since.
+  baseOf(uid, base, run) {
     if (typeof base === 'string' && own(this.s.rew, uid) && own(this.s.rew[uid], base)) return this.s.rew[uid][base]
-    return -1
+    if (!Number.isInteger(base)) return -1
+    if (run == null || run === this.game.run) return base
+    const b = this.s.built, from = b && [b, ...(b.over ?? [])].find(x => x.run === run)
+    return from && base === from.rewind && this.game.rewind === b.seq + 1 ? this.game.rewind : -1
   }
+  // A change to a game that a newer copy may still replace (untouched): one made before it came
+  // back leaves it so (else a phone with an old copy and one tap waiting would shut the newer copy
+  // out), and is kept, to be made in the newer one too. Any other settles it: this game stays.
+  carry(uid, op) {
+    if (!this.s.untouched) return
+    if (op.run == null || op.run === this.game.run || (this.s.carried?.length ?? 0) >= CARRIED_MAX) { this.settle(); return }
+    const {id, to, kind, d, set, src, i, base, run, tt} = op
+    ;(this.s.carried ??= []).push({uid, op: {id, to, kind, d, set, src, i, base, run, tt}})
+  }
+  settle() { this.s.untouched = false; delete this.s.carried }
   // why: it was refused (kept as long as its id is)
   remember(uid, id, why = null) {
     if (!own(this.s.ids, uid)) this.s.ids[uid] = []
@@ -529,8 +563,8 @@ export class Game {
   // base: the game the reset was pressed in (as a change's base). Pressed before a reset, revert or
   // restore it hadn't heard of (offline a while, or two players at once), it's refused: it would
   // wipe a game nobody meant to reset.
-  reset(uid, start, now, out, base) {
-    if (base != null && this.baseOf(uid, base) < this.game.rewind) return false
+  reset(uid, start, now, out, base, run) {
+    if (base != null && this.baseOf(uid, base, run) < this.game.rewind) return false
     start = okLife(start) ? start : this.game.start
     this.s.prev = {id: this.game.id, start: this.game.start, log: this.log, floor: this.s.floor}
     const n = ++this.game.seq
@@ -698,9 +732,17 @@ export class Game {
     return true
   }
   // Leaving on purpose: gone for good (a table takes its seats with it). Saved soon: a player who
-  // left mustn't come back through a restart.
-  leave(uid, out) {
-    this.forget(uid, out)
+  // left mustn't come back through a restart. But a table that was a player before only stops being
+  // the table: it's hidden, as if removed, so as a player again they have their totals.
+  // as: what the phone was as it left, if it couldn't say so then (a goodbye, see room-core bye)
+  leave(uid, as, now, out) {
+    const p = this.players[uid]
+    if (as === 'phone' || as === 'table') this.turn(p, as)
+    if (p.kind === 'table' && p.played) {
+      for (const id of this.seatIds(uid)) this.forget(id, out)
+      Object.assign(p, {kind: 'phone', name: p.played, left: true})
+      this.hide(uid, now, out)
+    } else this.forget(uid, out)
     out.now = true
     return true
   }
@@ -710,9 +752,7 @@ export class Game {
     const strip = e => { const {s, ...rest} = e; return rest }
     const prev = (this.s.prev?.log ?? []).filter(e => e.k !== 'p' && e.k !== 't').slice(-WELCOME_PREV).map(e => ({...strip(e), p: 1}))
     return {
-      // from: the run a game brought back from a phone's copy came from (its Log's old lines are
-      // numbered as that run was), so a phone can tell whether its own changes were made in it
-      game: {...this.game, prevId: this.s.prev?.id ?? null, prevStart: this.s.prev?.start ?? null, floor: this.s.floor?.n ?? 0, from: this.s.built?.run || null},
+      game: {...this.game, prevId: this.s.prev?.id ?? null, prevStart: this.s.prev?.start ?? null, floor: this.s.floor?.n ?? 0},
       players: this.visible(),
       log: [...prev, ...this.log.slice(-WELCOME_LOG).map(strip)],
       mine: [...this.idsOf(uid)].slice(-100),
@@ -720,28 +760,31 @@ export class Game {
   }
 
   // ---------- Coming back from a phone's copy (the room expired) ----------
-  // seed: {game: {id, run, start, ledger, seq}, players, log (recent lines, without counters)}.
-  // Only checked values are kept; anything odd falls back to a fresh game's. keep: players to
-  // add if the copy hasn't got them (the room's, when a newer copy replaces an older one).
-  static fromSeed(seed, now, keep = {}) {
+  // seed: {game: {id, run, start, ledger, seq, rewind}, players, log (recent lines, without counters)}.
+  // Only checked values are kept; anything odd falls back to a fresh game's. was: the game this
+  // one replaces (from an older copy): its players the copy hasn't got are added, and the changes
+  // carried into it (see carry) are made in this one too.
+  static fromSeed(seed, now, was = null) {
     seed = isObj(seed) ? seed : {}
     const g = isObj(seed.game) ? seed.game : {}
     const start = okLife(g.start) ? g.start : 40
     const game = Game.create({id: Number.isFinite(g.id) && g.id > 0 ? g.id : now, start, ledger: !!g.ledger, now})
     const players = isObj(seed.players) ? Object.entries(seed.players).slice(0, PLAYERS_MAX) : []
-    // A seat stays with the browser that added it, also when that's a phone now (see seat)
+    // A seat stays with the browser that added it, also when that's a phone now (see seat), or one
+    // that has left (see leave): its id starts with that browser's
     const owners = new Set(players.filter(([id, p]) => okId(id) && isObj(p) && p.kind !== 'seat').map(([id]) => id))
     for (const [id, p] of players) {
       if (!okId(id) || !isObj(p)) continue
       const kind = ['phone', 'table', 'seat'].includes(p.kind) ? p.kind : 'phone'
-      if (kind === 'seat' && !owners.has(p.table)) continue
+      if (kind === 'seat' && !owners.has(p.table) && !(okId(p.table) && id.startsWith(p.table + '.s'))) continue
       game.players[id] = {kind, ...(kind === 'seat' ? {table: p.table} : {}), ...cleanProfile(p, kind), ...cleanCounters(p, start),
         brk: Number.isFinite(p.brk) ? p.brk : null, brkCalled: cleanText(p.brkCalled) || null, hidden: false,
-        ...(kind === 'table' ? {nextSeat: 100, ...(Array.isArray(p.order) ? {order: cleanOrder(p.order)} : {})} : {})}
+        ...(kind === 'table' ? {nextSeat: 100, ...(cleanText(p.played, 16) ? {played: cleanText(p.played, 16)} : {}), ...(Array.isArray(p.order) ? {order: cleanOrder(p.order)} : {})} : {})}
     }
-    for (const [id, p] of Object.entries(isObj(keep) ? keep : {})) {
+    const added = new Set()
+    for (const [id, p] of Object.entries(was?.players ?? {})) {
       // (in this game from its first line: their joined is the replaced game's numbering)
-      if (okId(id) && isObj(p) && !own(game.players, id) && Object.keys(game.players).length < PLAYERS_KEPT) { const {joined, ...rest} = p; game.players[id] = rest }
+      if (okId(id) && isObj(p) && !own(game.players, id) && Object.keys(game.players).length < PLAYERS_KEPT) { const {joined, ...rest} = p; game.players[id] = rest; added.add(id) }
     }
     const seq = Number.isInteger(g.seq) && g.seq > 0 && g.seq < 1e9 ? g.seq : 1
     game.game.seq = seq + 1
@@ -757,8 +800,17 @@ export class Game {
     const s = {}
     for (const [id, p] of Object.entries(game.players)) s[id] = copy(countersOf(p))
     game.s.log = [...old, {n: seq + 1, at: now, k: 'r', by: '', bn: '', d: 0, af: start, back: 1, s}]
-    game.s.built = {run: typeof g.run === 'string' ? g.run.slice(0, 40) : '', seq}
+    // (a copy from an older page doesn't say its rewind: it's the newest such line, if that's in it)
+    const rewind = Number.isInteger(g.rewind) && g.rewind > 0 && g.rewind <= seq ? g.rewind : old.findLast(e => ['r', 'v', 'rs'].includes(e.k))?.n
+    game.s.built = {run: typeof g.run === 'string' ? g.run.slice(0, 40) : '', seq, rewind}
     game.s.untouched = true
+    if (was) {
+      // (nothing was reset, reverted or restored between its copy and this one)
+      const b = was.s.built, same = rewind && b?.run === game.s.built.run && b.rewind === rewind
+      game.s.built.over = [...(b?.over ?? []), {run: was.game.run, rewind: was.game.rewind}].slice(-20).map(o => same ? o : {run: o.run})
+      // (to a player added from it above: in their counters already)
+      for (const {uid, op} of was.s.carried ?? []) if (!added.has(op.to)) game.op(uid, op, now, Game.out())
+    }
     return game
   }
 }

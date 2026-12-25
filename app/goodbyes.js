@@ -13,9 +13,10 @@ const inFlight = new Map() // code -> goodbye connection
 
 // uid: the id a test page or demo window plays (a real phone's comes from its secret)
 // ops: my changes the server may not have yet, carried out before I leave
-export function addGoodbye(code, uid = null, ops = []) {
+// as: 'phone' or 'table', what I left as (opened offline as the other one, the server hasn't heard)
+export function addGoodbye(code, uid = null, ops = [], as) {
   if (!code) return
-  store.set(KEY, [...list().filter(e => e.code !== code), {code, at: Date.now(), ...(uid ? {uid} : {}), ...(ops.length ? {ops} : {})}])
+  store.set(KEY, [...list().filter(e => e.code !== code), {code, at: Date.now(), as, ...(uid ? {uid} : {}), ...(ops.length ? {ops} : {})}])
   schedule()
 }
 // Done (the server answered my leave), or the game was opened again: the goodbye must never go
@@ -33,7 +34,7 @@ export function sendGoodbyes() {
   if (keep.length !== all.length) store.set(KEY, keep)
   for (const e of keep) {
     if (inFlight.has(e.code)) continue
-    const g = goodbye({url: SYNC_URL, code: e.code, test: !!testroom, uid: e.uid ?? null, ops: Array.isArray(e.ops) ? e.ops : [], timeoutMs: ms(10000)})
+    const g = goodbye({url: SYNC_URL, code: e.code, test: !!testroom, uid: e.uid ?? null, ops: Array.isArray(e.ops) ? e.ops : [], as: e.as, timeoutMs: ms(10000)})
     inFlight.set(e.code, g)
     g.result.then(r => {
       if (inFlight.get(e.code) !== g) return

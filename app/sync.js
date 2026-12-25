@@ -257,6 +257,11 @@ export function refreshMe() {
   const counters = selfUserId ? St.overlay(selfUserId, base) : base
   me = {...base, ...counters, name: myName || rec?.name || 'Player', color: myColor, commanders: myCommanders,
     cmdNames: myArt.map(a => a?.name ?? null), start, ledger: !!g?.ledger, epoch: g?.id ?? 0}
+  // My break as I last set it, if the server doesn't have that yet. No call back shows with it
+  // (or is announced, see checkCalled): a new break can't have had one, and one from a break I'm
+  // back from is over.
+  const brk = St.pending(m => m.type === 'break').at(-1)
+  if (brk) { me.brk = brk.on ? me.brk ?? true : null; me.brkCalled = null }
 }
 
 // A call back from my break: say so once (also if it came while this phone was asleep)
@@ -313,7 +318,7 @@ export const resetGame = start => St.control({type: 'reset', start})
 export const revertTo = n => St.control({type: 'revert', to: n})
 export const restoreTo = n => St.control({type: 'restore', to: n})
 export const setMode = ledger => St.control({type: 'mode', ledger})
-export const setBreakOn = on => St.control({type: 'break', on})
+export const setBreakOn = on => { St.control({type: 'break', on}); refreshMe(); redraw() }
 export const callBackTo = id => St.control({type: 'call', to: id})
 // Where the server sends a push when I'm called back from a break (see app/player.js pushSignup)
 export const sendPush = endpoint => St.control({type: 'push', endpoint})
@@ -365,7 +370,7 @@ export async function closeRoom({leave = false} = {}) {
   selfUserId = null
   if (!r) return
   if (!leave) { try { r.close() } catch {} return }
-  addGoodbye(code, r.testId?.(), ops)
+  addGoodbye(code, r.testId?.(), ops, tableMode ? 'table' : 'phone')
   r.leave(ops).then(ok => { if (ok) dropGoodbye(code); else sendGoodbyes() }, () => sendGoodbyes())
 }
 // Leave for another game without forgetting this one
@@ -395,18 +400,27 @@ export async function leaveGame() {
 
 // ---------- Keep the screen on ----------
 // Keep the screen on during a game (and always on a table display). If the system drops the
-// lock (e.g. the tab was hidden), take it again as soon as we're visible.
+// lock (e.g. the tab was hidden), take it again as soon as we're visible. Safari refuses it to a
+// page nobody has tapped yet (opened by a link or a QR code, or refreshed), so a tap asks too.
+// One request at a time: with two, one lock would be lost track of and never let go.
+let asking = false, askAgain = false // askAgain: tapped since that request, which may be refused for want of a tap
 export async function keepAwake() {
-  if (wakeLock && !wakeLock.released) return
+  if (!room || !navigator.wakeLock || (wakeLock && !wakeLock.released)) return
+  if (asking) { askAgain = true; return }
+  asking = true; askAgain = false
   try {
-    wakeLock = await navigator.wakeLock?.request('screen')
+    wakeLock = await navigator.wakeLock.request('screen')
     // (the game closed while it was asked for, refused as it opened, say: not kept for the home page)
-    if (!room) { releaseWake(); return }
-    wakeLock?.addEventListener('release', () => {
+    if (!room) releaseWake()
+    else wakeLock.addEventListener('release', () => {
       if (room && document.visibilityState === 'visible') setTimeout(keepAwake, 1000)
     })
   } catch {}
+  asking = false
+  if (askAgain) keepAwake()
 }
+// (for a finger, Safari counts it lifting as the tap, not it landing)
+for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, () => keepAwake(), {capture: true})
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && room) { keepAwake(); redraw() }
 })

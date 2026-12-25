@@ -3,7 +3,7 @@
 import {$, DEMO, demo, store} from './app/env.js'
 import {ask} from './app/ask.js'
 import './app/insets.js'
-import {cleanCode, lobbyByLink, useSeat} from './app/lobby.js'
+import {cleanCode, lobbyByLink, paintBack, useSeat} from './app/lobby.js'
 import {myName} from './app/prefs.js'
 import {room, roomCode, startGame, switchGame} from './app/sync.js'
 import {hasCopy} from './app/store.js'
@@ -47,6 +47,7 @@ if (demo) {
   if (DEMO === 'table') startTable(demo.demoCode(), null)
   else { useSeat(demo.demoSeat()); startGame(demo.demoCode(), null) } // ?seat=1 or 2, as the other windows show it
 } else openFromHash()
+paintBack() // the home page's Back to game button, if no game was opened
 // Goodbyes to games left while the server couldn't be told (after the game in the address is
 // opened: one for that game has just been dropped)
 sendGoodbyes()

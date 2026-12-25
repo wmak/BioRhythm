@@ -32,11 +32,13 @@ const KIND = {life: 'l', cmd: 'c'}
 const GROUP_MS = Math.max(500, ms(2500))
 
 export const S = {code: null, self: null, game: null, players: {}, log: [], offset: 0, welcomed: false}
-// {id, to, kind, d, set?, src?, i?, base, tt, st, sent?, at?, mark?, run?}. base: the reset or revert
-// it was made after (null: made before this phone had ever heard the game, filled in when sent)
+// {id, to, kind, d, set?, src?, i?, base, tt, st, sent?, at?, mark?, run?, took?}. base: the reset or
+// revert it was made after (null: made before this phone had ever heard the game, filled in when sent).
+// run: the run of the game it was made in (base is one of its numbers); once acked, the one it's in.
+// took: the ids of the changes joined into it (see merge)
 let outbox = []
 let welcomedAt = 0 // when the latest welcome (or reload) came (see ABSENT_MS)
-// Controls: {id, msg, st: 'new'|'sent'|'acked', made, went?, at?, wait?, base?}. An acked one is
+// Controls: {id, msg, st: 'new'|'sent'|'acked', made, run?, went?, at?, wait?, base?}. An acked one is
 // kept until the server says it has saved (it saves most in batches, so a restart could lose one
 // it has answered). went: it has been sent at least once, so it may have landed. base (a reset,
 // revert or restore): what my taps were made after before it, theirs again if it never lands.
@@ -119,7 +121,14 @@ export function closeStore() {
 // The connection dropped: nothing goes on the next one until its welcome (the server then says
 // which of mine it has, and a reset of mine goes again before the taps made after it)
 export function connectionDown() { S.welcomed = false }
-export function forgetStore(code) { ls.del(snapKey(code)); ls.del(`biorhythm:ops:${code}`); ls.del(`biorhythm:ctl:${code}`); ls.del(newKey(code)) }
+export function forgetStore(code) { ls.del(snapKey(code)); ls.del(`biorhythm:ops:${code}`); ls.del(`biorhythm:ctl:${code}`); ls.del(newKey(code)); ls.del(wentKey(code)) }
+// The changes sent from this browser, by any of its tabs: id -> the run of the game it went to (null:
+// it went as part of another one). Another tab may hold it too and not know it went (see receive).
+// The last WENT_MAX, as many as the server remembers.
+const wentKey = code => `biorhythm:went:${code}`
+const WENT_MAX = 300
+const went = () => { const list = ls.get(wentKey(S.code), []); return new Map(Array.isArray(list) ? list.filter(Array.isArray) : []) }
+const noteWent = list => { if (list.length) ls.set(wentKey(S.code), [...new Map([...went(), ...list])].slice(-WENT_MAX)) }
 // A game this phone is starting that the server hasn't made yet ({start, ledger}): kept until
 // the first welcome, so a reload (or Join after a start was refused) starts it again rather than
 // asking for a code nobody made, which the server would answer 'No game' (and forget my taps)
@@ -136,49 +145,42 @@ export function receive(m) {
     // A reload is usually a reset or restore; one that brings a different run of the game (the
     // room was rebuilt from a newer phone's copy) is like a fresh welcome for what it has of mine
     const rebuilt = m.type === 'reload' && !m.ack && S.game?.run && m.game?.run !== S.game.run
-    const was = S.game // (the game as this phone had it: its copy, after a reload of the page)
     S.game = m.game; S.players = m.players ?? {}; S.log = Array.isArray(m.log) ? m.log : []
     S.self = m.self; S.offset = m.now - Date.now(); S.welcomed = true; welcomedAt = Date.now()
     if (m.type === 'welcome') ls.del(newKey(S.code)) // made: from now on it's joined
     if (m.type === 'welcome' || rebuilt) {
       // Which of mine the server has (it may have restarted and lost some): the rest go again.
       // A game that came back from a phone's copy (it had expired) is a new run: what the old one
-      // had confirmed is in that copy already, so it isn't sent again.
-      const mine = new Set(m.mine ?? [])
-      outbox = outbox.filter(o => !(o.st === 'acked' && o.run && o.run !== m.game.run))
+      // had confirmed is in that copy already, so it isn't sent again. Nor is a change that went
+      // there and had no answer, from this tab or another: it may have landed before the room was
+      // lost, and be in the copy (sent again, it would count twice). One that never went is in no
+      // copy: it goes now, with the run it was made in, and the server counts it if nothing was
+      // reset or reverted since (see baseOf in server/game.js).
+      const mine = new Set(m.mine ?? []), gone = went()
+      const past = x => x.st === 'acked' && madeBefore(x)
+      outbox = outbox.filter(o => !past(o)); ctls = ctls.filter(c => !past(c))
       // It lists only my latest ids: one it answered that was sent before one it lists is in its
       // state too (carried out first), its id only dropped off the list. Sent again, the server
       // couldn't tell it's a repeat and would count it twice.
       const seen = Math.max(0, ...[...outbox, ...ctls].filter(x => mine.has(x.id)).map(x => x.at ?? 0))
       const kept = x => x.st === 'acked' && (x.at ?? Infinity) < seen
       for (const o of outbox) {
-        if (mine.has(o.id)) { if (o.st !== 'acked') { o.st = 'acked'; o.mark = m.game.mark; o.run = m.game.run } }
+        if (mine.has(o.id)) { if (o.st !== 'acked') { o.st = 'acked'; o.mark = m.game.mark; landed(o) } }
+        else if (madeBefore(o) && (o.sent || gone.has(o.id)) && gone.get(o.id) !== m.game.run) o.drop = true
         else if (o.st !== 'new' && !kept(o)) o.st = 'new'
       }
       // Controls the server doesn't have go again, first (a repeat is answered without running
       // again). They never landed, so one done in the moment can expire as one never sent.
-      for (const c of ctls) if (mine.has(c.id) || kept(c)) c.st = 'acked'; else { c.st = 'new'; c.went = false }
-      // The game came back from a copy (a new run): my changes still waiting were made in the game
-      // that copy holds, which they're not in, so they go into the new run rather than being
-      // dropped as made before its start. Only ones that never went: one that went may have landed
-      // before the room was lost, and be in the copy it came back from (sent again, it would count twice).
-      // And only if the copy's Log (its old lines) shows no reset, revert or restore after the one
-      // the change was made after: one made in a game someone reset meanwhile is dropped as before
-      // (as it is when the copy's lines don't reach back that far, or the copy isn't of the run this
-      // phone was in, numbered otherwise: game.from, from a server new enough to say)
-      // And only while nothing has reset or reverted the game since it came back: its rewind is still
-      // its first line (back), and its old lines are the copy's (not a reset's earlier game, p).
-      const back = S.log.find(e => e?.back && !e.old && !e.p)
-      if (was?.run && m.game?.run && m.game.run !== was.run && m.game.from === was.run && Number.isInteger(m.game.rewind) && back?.n === m.game.rewind) {
-        const old = S.log.filter(e => e?.old && !e.p && Number.isInteger(e.n))
-        const from = Math.min(...old.map(e => e.n))
-        const still = base => from <= base && !old.some(e => e.n > base && ['r', 'v', 'rs'].includes(e.k))
-        for (const o of outbox) if (o.st !== 'acked' && !o.sent && Number.isInteger(o.base) && o.base >= (was.rewind ?? 0) && still(o.base)) o.base = m.game.rewind
-      }
+      for (const c of ctls) if (mine.has(c.id) || kept(c)) { c.st = 'acked'; landed(c) } else { c.st = 'new'; c.went = false }
+      // A reset goes as the changes do. A revert or restore made in another run can't be carried
+      // out: this one can't go back to that one's lines. What was made after it still counts.
+      for (const c of ctls) if (c.st === 'new' && ['revert', 'restore'].includes(c.msg.type) && madeBefore(c)) { c.drop = true; unrewind(c) }
+      ctls = ctls.filter(c => !c.drop)
     }
     if (m.ack) acks(m.ack)
     // Changes made before a reset or revert that hasn't reached them: the server will refuse them
-    for (const o of outbox) if (o.st !== 'acked' && Number.isInteger(o.base) && o.base < (S.game?.rewind ?? 0)) o.drop = true
+    // (it alone can tell for one made in another run, numbered otherwise)
+    for (const o of outbox) if (o.st !== 'acked' && Number.isInteger(o.base) && !madeBefore(o) && o.base < (S.game?.rewind ?? 0)) o.drop = true
     outbox = outbox.filter(o => !o.drop)
     notify(m.type)
     flush()
@@ -208,6 +210,11 @@ export function receive(m) {
   saveSoon()
   return before
 }
+// Made in another run of the game than this one: it has come back from a copy since
+const madeBefore = x => !!x.run && x.run !== S.game?.run
+// The server has it: from now on it's in this run, made after what this one was last reset or
+// reverted to (if a restart there loses it, it goes again as that)
+const landed = x => { if (x.run !== S.game?.run) { x.run = S.game?.run; if (x.base !== undefined) x.base = S.game?.rewind } }
 // The server's answers to my messages: a change it has (kept until saved), or one it refused
 // (made before a reset, or not allowed): gone, and the screen shows what's true. One refused
 // only because too many came at once ('busy') is kept, and goes again more slowly.
@@ -227,7 +234,7 @@ function acks(list) {
         c.wait = now + (Number.isFinite(a.retryMs) && a.retryMs >= 0 ? Math.min(a.retryMs, 120000) + 250 : ms(2000) * (1 + Math.min(4, c.busy)))
         anyBusy = true
       }
-      else if (a.ok) c.st = 'acked'
+      else if (a.ok) { c.st = 'acked'; landed(c) }
       else {
         ctls = ctls.filter(x => x !== c)
         // Never ran: taps made after it were made after what came before it. (The server maps a
@@ -239,7 +246,7 @@ function acks(list) {
     }
     const o = outbox.find(x => x.id === a.id)
     if (!o) continue
-    if (a.ok) { o.st = 'acked'; o.mark = a.mark ?? S.game?.mark ?? 0; o.run = S.game?.run }
+    if (a.ok) { o.st = 'acked'; o.mark = a.mark ?? S.game?.mark ?? 0; landed(o) }
     else if (busy) { o.st = 'new'; paced(o.to, now).left = -1 }
     else outbox = outbox.filter(x => x !== o)
   }
@@ -256,18 +263,20 @@ export function heldBack() {
 // ---------- My changes ----------
 // Which counter a change is to (changes to one counter must keep their order; to different ones, needn't)
 const counterOf = o => [o.to, o.kind || 'life', o.src ?? '', o.i ?? ''].join('|')
-const canTake = o => o.st === 'new' && !o.sent
+// One that can still take taps: it has never gone, from this tab or another (gone: went()), and was
+// made by this page (another tab may hold one read from storage too, and send it as it was)
+const canTake = (o, gone) => o.st === 'new' && !o.sent && !o.tab && !gone.has(o.id)
 // A change to anyone's counters (mine included): shown at once, sent within OPS_MS
 export function change(to, op) {
   if (!validChange(op)) return false
   const base = myRewind() ?? S.game?.rewind ?? null
-  const o = {to, kind: op.kind || 'life', d: op.d, ...(op.set !== undefined ? {set: op.set} : {}), ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {}), base}
+  const o = {to, kind: op.kind || 'life', d: op.d, ...(op.set !== undefined ? {set: op.set} : {}), ...(op.kind === 'cmd' ? {src: op.src, i: op.i} : {}), ...(op.kind === 'tax' ? {i: op.i} : {}), base, run: S.game?.run}
   // A change that would do nothing (− on poison at 0) isn't kept: it would only cancel a later +
   const shown = S.players[to] ? view(to) : null
   if (shown && sameCounters(applyChange(shown, o), countersOf(shown))) return false
   // Quick taps on the same counter add up into one change (while it has never gone)
   const last = outbox.findLast(x => x.st === 'new')
-  if (last && canTake(last) && joins(last, o)) {
+  if (last && canTake(last, went()) && joins(last, o)) {
     last.d += o.d; last.tt = Date.now()
     if (!last.d) outbox = outbox.filter(x => x !== last)
   } else outbox.push({id: uid(), ...o, tt: Date.now(), st: 'new'})
@@ -286,26 +295,27 @@ const sameCounters = (a, b) => flat(a) === flat(b)
 // has no floor that matters (−999), so its taps both ways add up.
 // (a life total typed in stays a change of its own: taps before it don't count after it, and taps
 // after it go after it)
-const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && Math.abs(a.d + b.d) <= maxD(a) && a.set === undefined && b.set === undefined &&
+const joins = (a, b) => counterOf(a) === counterOf(b) && a.base === b.base && a.run === b.run && Math.abs(a.d + b.d) <= maxD(a) && a.set === undefined && b.set === undefined &&
   ((a.kind || 'life') === 'life' || Math.sign(a.d) === Math.sign(b.d))
 // Unsent changes to one counter, made after the same reset, become one change before they go,
 // even with changes to other counters between them (a long offline backlog: fewer to send)
 function merge() {
   const open = new Map() // counter -> the change still taking taps
-  const out = []
+  const out = [], gone = went()
   for (const o of outbox) {
     const k = counterOf(o), into = open.get(k)
-    if (into && canTake(o) && joins(into, o)) {
+    if (into && canTake(o, gone) && joins(into, o)) {
       into.d += o.d; into.tt = Math.max(into.tt ?? 0, o.tt ?? 0)
+      into.took = [...(into.took ?? []), o.id, ...(o.took ?? [])]
       continue
     }
-    open.set(k, canTake(o) ? o : null)
+    open.set(k, canTake(o, gone) ? o : null)
     // A life total typed in is also where commander damage to that player stops adding up: the
     // damage takes life too, so one after it can't be moved in front of it
     if (o.set !== undefined) for (const [c, x] of open) if (x && x.to === o.to && x.kind === 'cmd') open.set(c, null)
     out.push(o)
   }
-  outbox = out.filter(o => o.d || !canTake(o))
+  outbox = out.filter(o => o.d || !canTake(o, gone))
 }
 function later() { if (!flushTimer) flushTimer = setTimeout(flush, Math.max(ms(OPS_MS), 400)) }
 export function flush() {
@@ -322,14 +332,15 @@ export function flush() {
     // server would refuse my taps made after it as made before
     if ((c.wait ?? 0) > now) { if (REWIND.has(c.msg.type)) { later(); saveSoon(); return } continue }
     // (a reset says which game it was pressed in: the server refuses one meant for a game since replaced)
-    if (!sendFn(c.msg.type === 'reset' ? {...c.msg, base: c.base ?? null} : c.msg)) return
+    if (!sendFn(c.msg.type === 'reset' ? {...c.msg, base: c.base ?? null, run: c.run} : c.msg)) return
     c.st = 'sent'; c.at = now; c.went = true
   }
   // Pace is spent only on changes that went (one that couldn't go costs nothing)
   let batch = [], bytes = 0, held = false, inBatch = {}
   const send = () => {
     if (!batch.length) return true
-    if (!sendFn({type: 'ops', ops: batch.map(({st, sent, mark, at, run, tab, ...o}) => o)})) return false
+    if (!sendFn({type: 'ops', ops: batch.map(({st, sent, mark, at, tab, took, ...o}) => o)})) return false
+    noteWent([...batch.flatMap(o => o.took ?? []).map(id => [id, null]), ...batch.map(o => [o.id, S.game?.run])])
     for (const o of batch) { o.st = 'sent'; o.sent = true; o.at = now; paced(o.to, now).left -= 1 }
     batch = []; bytes = 0; inBatch = {}
     return true
@@ -343,7 +354,7 @@ export function flush() {
     if (absentWait && !S.players[o.to]) { held = true; continue }
     const b = paced(o.to, now)
     if (b.left - (inBatch[o.to] ?? 0) < 1) { held = true; continue }
-    o.base ??= S.game?.rewind ?? 0 // made before this phone had heard the game: after what it says now
+    if (o.base == null) { o.base = S.game?.rewind ?? 0; o.run = S.game?.run } // made before this phone had heard the game: after what it says now
     const size = JSON.stringify(o).length + 1
     if (batch.length >= MAX_OPS || bytes + size > MAX_BYTES) if (!send()) break
     batch.push(o); bytes += size; inBatch[o.to] = (inBatch[o.to] ?? 0) + 1
@@ -375,8 +386,8 @@ function expire() {
 // came before it (else the server would refuse those taps as made before a reset it never saw)
 function unrewind(c) {
   if (!REWIND.has(c.msg.type)) return
-  const base = c.base ?? S.game?.rewind ?? null
-  for (const x of [...outbox, ...ctls]) if (x.base === c.id) x.base = base
+  const {base, run} = c.base != null ? c : {base: S.game?.rewind ?? null, run: S.game?.run}
+  for (const x of [...outbox, ...ctls]) if (x.base === c.id) { x.base = base; x.run = run }
 }
 // Anything else (a reset, a roll, my name…): kept until the server answers, and sent now if
 // there's a connection (else on the next one). Returns false if it was a repeat and dropped.
@@ -396,21 +407,28 @@ export function control(msg) {
   }
   if (LATEST.has(msg.type)) {
     const old = waiting.filter(c => c.msg.type === msg.type)
-    ctls = ctls.filter(c => !old.includes(c))
+    // (back from a break I was called back from, then on another: the end of the first goes too,
+    // or to the server they'd be one break, and nobody could call me back from it again)
+    const end = msg.type === 'break' && msg.on && S.players[S.self]?.brkCalled && old.findLast(c => !c.msg.on)
+    ctls = ctls.filter(c => c === end || !old.includes(c))
     // A break turned on and off again before anything went: nothing to send (one that went may
     // have landed, so the newest still goes)
-    if (msg.type === 'break' && old.length && !old.some(c => c.went) && !!S.players[S.self]?.brk === !!msg.on) { saveNow(); notify('mine'); return true }
+    if (msg.type === 'break' && !end && old.length && !old.some(c => c.went) && !!S.players[S.self]?.brk === !!msg.on) { saveNow(); notify('mine'); return true }
   }
-  ctls.push({id, msg: {...msg, id}, st: 'new', made: Date.now(), ...(REWIND.has(msg.type) ? {base: myRewind() ?? S.game?.rewind ?? null} : {})})
+  ctls.push({id, msg: {...msg, id}, st: 'new', made: Date.now(), run: S.game?.run, ...(REWIND.has(msg.type) ? {base: myRewind() ?? S.game?.rewind ?? null} : {})})
   saveNow()
   flush()
   return true
 }
 // Leaving: my changes the server may not have yet, to go with the leave (or the goodbye said
 // later), so changes I made to other players aren't lost with the rest of the game on this phone.
-// Sent ones go too: one that landed is answered as a repeat.
-export const leftover = () => outbox.filter(o => o.st !== 'acked' && o.d && o.to !== S.self).slice(0, MAX_OPS)
-  .map(({st, sent, mark, at, run, tab, drop, ...o}) => ({...o, base: o.base ?? S.game?.rewind ?? 0}))
+// Sent ones go too: one that landed is answered as a repeat. (One that never went says its run, in
+// case the game has come back as another by the time this is said: see receive.)
+export const leftover = () => {
+  const gone = went()
+  return outbox.filter(o => o.st !== 'acked' && o.d && o.to !== S.self).slice(0, MAX_OPS)
+    .map(({st, sent, mark, at, run, tab, took, drop, ...o}) => ({...o, base: o.base ?? S.game?.rewind ?? 0, ...(sent || gone.has(o.id) ? {} : {run})}))
+}
 // My controls the server hasn't answered yet
 export const pending = pred => ctls.filter(c => c.st !== 'acked' && pred(c.msg)).map(c => c.msg)
 // A reset, revert or restore of mine that hasn't reached the server
@@ -498,7 +516,7 @@ export function seed() {
   if (!snap?.game) return null
   const g = snap.game
   const log = (Array.isArray(snap.log) ? snap.log : []).filter(e => e && !e.p).slice(-SEED_LOG).map(({s, ...e}) => e)
-  const out = {game: {id: g.id, run: g.run, start: g.start, ledger: g.ledger, seq: g.seq}, players: snap.players, log}
+  const out = {game: {id: g.id, run: g.run, start: g.start, ledger: g.ledger, seq: g.seq, rewind: g.rewind}, players: snap.players, log}
   // The hello carrying it must fit one message (48 KB): fewer Log lines if need be
   while (log.length && JSON.stringify(out).length > 36 * 1024) log.shift()
   return out

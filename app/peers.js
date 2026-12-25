@@ -38,15 +38,16 @@ export function aroundTable(ids) {
   return [...ids].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
 }
 // Everyone this page has seen in the game, by id: a removed player's name, for their damage
+// (the name they had as a player, if they've been the table display since)
 const seenNames = new Map()
-St.onChange(() => { for (const [id, p] of Object.entries(St.S.players)) if (p?.name) seenNames.set(id, p.name) })
+St.onChange(() => { for (const [id, p] of Object.entries(St.S.players)) if (p?.name && p.kind !== 'table') seenNames.set(id, p.name) })
 // Commander damage p has taken from players no longer in the game (removed: their damage stays,
 // and still counts towards 21), as [id, record] for a tile or row of their own: named as this page
 // last saw them (or, after a reload, as the Log names them), greyed. known: who's shown already.
 // (anyone still in the game isn't removed, even if not shown: another table's seat, say)
 export const inGame = id => { const q = St.S.players[id]; return !!q && !q.hidden }
 export function goneSources(p, known) {
-  const name = id => seenNames.get(id) || St.S.log.findLast(e => e.by === id && e.bn)?.bn || St.S.log.findLast(e => e.who === id && e.wn)?.wn || 'Someone'
+  const name = id => seenNames.get(id) || St.S.log.findLast(e => e.from === id && e.fn)?.fn || St.S.log.findLast(e => e.by === id && e.bn)?.bn || St.S.log.findLast(e => e.who === id && e.wn)?.wn || 'Someone'
   return Object.entries(p?.cmd ?? {}).filter(([id, v]) => !known.has(id) && !inGame(id) && (v ?? []).some(x => x > 0))
     .map(([id, v]) => [id, {name: `${name(id)} · removed`, color: '#8a8a8a', commanders: v?.[1] > 0 ? 2 : 1, cmdNames: [], gone: true}])
 }

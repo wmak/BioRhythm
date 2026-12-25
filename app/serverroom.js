@@ -74,6 +74,11 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
   let leaving = null // {id, done}: my leave, until the server answers it
   let tries = 0, retryTimer = null, lastHeard = 0, offline = false, lostTimer = null
   const LOST_MS = 2000 / speed, WAKE_MS = 4000 / speed
+  // How long an attempt may take to connect. A network that takes it and never answers (a captive
+  // portal, a router with no way out) would otherwise hold it for minutes, long after the network is
+  // fine again. Longer each time nothing answers, so a very slow network still gets through.
+  const CONNECT_MS = [8000, 12000, 20000, 30000].map(n => n / speed)
+  let connectTimer = null, connectAt = 0, unanswered = 0 // (given up on since the last connection)
   let wakeTimer = null
   let replaced = false // the last connection was taken over by another tab (4000): wait to be looked at
   let up = false, downAt = Date.now() // in the game now, or since when not (for "No connection")
@@ -96,9 +101,17 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
     let sock
     try { sock = new WebSocket(`${url}/room/${code}`) } catch { retry(); return }
     ws = sock
+    connectAt = Date.now()
+    clearTimeout(connectTimer)
+    connectTimer = setTimeout(() => {
+      if (ws !== sock || open) return
+      unanswered++
+      drop(); retry()
+    }, CONNECT_MS[Math.min(unanswered, CONNECT_MS.length - 1)])
     sock.onopen = async () => {
       if (ws !== sock) return
-      open = true
+      clearTimeout(connectTimer)
+      open = true; unanswered = 0
       lastHeard = Date.now()
       const pv = test && q.get('pv') !== null ? +q.get('pv') : PROTOCOL_VERSION // tests: ?pv= plays an older phone
       const extra = hello() ?? {}
@@ -133,7 +146,7 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
     clearTimeout(retryTimer)
     retryTimer = setTimeout(connect, BACKOFF[Math.min(tries++, BACKOFF.length - 1)])
   }
-  function drop() { const s = ws; ws = null; open = false; try { s?.close() } catch {} lost() }
+  function drop() { const s = ws; ws = null; open = false; clearTimeout(connectTimer); try { s?.close() } catch {} lost() }
   // Cut off for more than a moment: as far as this phone knows, the others' phones have gone
   // (they're back in the snapshot when it reconnects). A short blip changes nothing.
   function lost() {
@@ -148,12 +161,15 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
     // Replaced by another tab: only being looked at takes the game back, not the network
     // returning ('online' fires in every tab, and this one connecting would cut off the one in use)
     if (!ws && replaced && document.visibilityState !== 'visible') return
+    // Still connecting, and not just begun: from before the phone slept, or on a network that has
+    // gone since. Start again rather than wait for it.
+    if (ws && !open && Date.now() - connectAt >= WAKE_MS) drop()
     if (!ws) { tries = 0; connect(); return }
-    if (!open) return
     // A phone back from sleep can hold a connection that died without a word: ask, and if no
-    // answer comes soon, start a new one instead of waiting for the next heartbeat to notice
+    // answer comes soon, start a new one instead of waiting for the next heartbeat to notice (one
+    // that has just begun connecting gets the same time)
     const sock = ws, asked = Date.now()
-    try { sock.send('ping') } catch {}
+    if (open) try { sock.send('ping') } catch {}
     clearTimeout(wakeTimer)
     wakeTimer = setTimeout(() => {
       if (ws !== sock || closed || offline || lastHeard >= asked) return
@@ -290,7 +306,8 @@ export function joinServerRoom({url, code, create = false, resume = false, rejoi
 // it's still in it (a table, its seats too) and answers 'bye', game or no game; it never lets
 // this connection into the game. Resolves 'bye', 'limited' (try later) or null (no answer).
 // close() stops it (the game was opened again: it mustn't take this phone out now).
-export function goodbye({url, code, test = false, uid = null, ops = [], timeoutMs = 10000}) {
+// as: what this phone was in the game as it left ('phone' or 'table'; older entries don't say).
+export function goodbye({url, code, test = false, uid = null, ops = [], as, timeoutMs = 10000}) {
   const testUid = testIdOf(test, uid)
   let sock = null, done
   const result = new Promise(r => { done = r })
@@ -298,7 +315,7 @@ export function goodbye({url, code, test = false, uid = null, ops = [], timeoutM
   const timer = setTimeout(() => finish(null), timeoutMs)
   try { sock = new WebSocket(`${url}/room/${code}`) } catch { finish(null) }
   if (sock) {
-    sock.onopen = () => { if (done) sock.send(JSON.stringify({type: 'hello', pv: PROTOCOL_VERSION, secret: mySecret(), bye: true, ...(ops.length ? {ops} : {}), ...(testUid ? {uid: testUid} : {})})) }
+    sock.onopen = () => { if (done) sock.send(JSON.stringify({type: 'hello', pv: PROTOCOL_VERSION, secret: mySecret(), bye: true, as, ...(ops.length ? {ops} : {}), ...(testUid ? {uid: testUid} : {})})) }
     sock.onmessage = e => {
       let m
       try { m = JSON.parse(e.data) } catch { return }

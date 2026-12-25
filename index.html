@@ -10,6 +10,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <link rel="modulepreload" href="app.js">
   <script src="release.js"></script>
   <script src="sentry.js"></script>
   <script>
@@ -25,6 +26,53 @@
         document.body.innerHTML = '<main class="screen" style="padding:32px 20px;text-align:center"><h1 style="color:#f5b942">BioRhythm</h1><p>This browser is too old to join a game. Please update iOS (or your browser) and try again.</p></main>'
       }
     })
+    // The app can fail to start: its files are from another version than this page (a new one just
+    // went out), one of them didn't load, or the browser blocks site data. Every button is dead
+    // then, so reload once, and if that doesn't help say so, with a button.
+    // The module at the end of this page says when the app has started (appStarted). However slow
+    // the network, the browser waits for it before it calls the page loaded: so an error, and no
+    // start by then, means it won't start.
+    {
+      const TRIED = 'biorhythm:startReload'
+      let loaded = false, error = false, over = false // over: started, or given up
+      const check = () => {
+        if (!loaded || !error || over) return
+        over = true
+        const lobby = document.getElementById('lobby')
+        if (!lobby || lobby.hidden) return // a phone too old (it has its message), or a game is open: it works
+        let reload = false, why = 'Check your connection, then reload, or try again in a few minutes.'
+        try {
+          localStorage.getItem(TRIED) // (throws when site data is blocked: reloading can't help)
+          // Remembered in two places until the app has started, so it can never reload over and over
+          reload = navigator.onLine !== false && !sessionStorage.getItem(TRIED) && !history.state
+          if (reload) { sessionStorage.setItem(TRIED, '1'); history.replaceState({tried: true}, '') }
+        } catch (err) {
+          reload = false
+          why = 'This browser blocks site data, which the app needs to keep your game. Allow it for this site, then reload.'
+        }
+        const say = () => {
+          document.getElementById('start-why').textContent = why
+          lobby.hidden = true
+          document.getElementById('start-failed').hidden = false
+        }
+        if (!reload) { say(); return }
+        location.reload()
+        setTimeout(say, 5000) // (still here: the page itself won't load now either)
+      }
+      // (going elsewhere while this still loads: Firefox stops the loading, which is no failure)
+      const leaving = () => { over = true }
+      window.addEventListener('beforeunload', leaving)
+      window.appStarted = () => {
+        over = true
+        window.removeEventListener('beforeunload', leaving)
+        try { sessionStorage.removeItem(TRIED); if (history.state) history.replaceState(null, '') } catch (err) {}
+      }
+      // (files that aren't the app's scripts don't count: an ad blocker stops the crash reports)
+      const failed = e => { if (e.target === window || e.target.type === 'module') { error = true; check() } }
+      window.addEventListener('error', failed, true)
+      window.addEventListener('unhandledrejection', failed)
+      window.addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; check() }))
+    }
   </script>
 </head>
 <body>
@@ -33,6 +81,10 @@
   <!-- Lobby -->
   <main id="lobby" class="screen">
     <h1 class="brand">BioRhythm</h1>
+
+    <!-- The game this phone was last in (app/lobby.js). Its code goes in the text only: crash
+         reports record the other things that tell one button from another. -->
+    <button id="back-game" class="primary by-link-hide" hidden>Back to game <span id="back-code"></span></button>
 
     <label class="field">
       <span>Your name</span>
@@ -403,6 +455,17 @@
     <div class="first-sub" id="first-sub"></div>
   </div>
 
-  <script type="module" src="app.js"></script>
+  <!-- The app couldn't start (the check at the top of this page): works without any other file -->
+  <main id="start-failed" class="screen" style="padding:32px 20px;text-align:center" hidden>
+    <h1 class="brand">BioRhythm</h1>
+    <p role="alert">The app couldn't start. <span id="start-why"></span></p>
+    <button class="primary" onclick="location.reload()">Reload</button>
+  </main>
+
+  <!-- The app. Its second line runs only once every file of the app has run without an error -->
+  <script type="module">
+    import './app.js'
+    window.appStarted()
+  </script>
 </body>
 </html>

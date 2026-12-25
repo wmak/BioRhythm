@@ -226,7 +226,7 @@ export function renderBreak() {
 }
 
 export function setBreak(on) {
-  if (on) pushSignup()
+  if (on) { soundOn(); pushSignup() } // (sound started now is ready for the call back)
   setBreakOn(on)
 }
 // Taking a break: ask to show notifications (in the tap itself, as browsers require), and sign
@@ -281,17 +281,36 @@ export function breakCalled(name) {
   }
 }
 
-// iOS only lets a page make sound from an AudioContext started during a tap, so make one on the
-// first tap and reuse it for the call-back beep.
+// Safari only lets a page make sound from an AudioContext started during a tap (for a finger, as
+// it lifts, not as it lands), so the first tap starts one, and every sound uses it. While a sound
+// may come at any moment it's kept running, and a tap starts it again if the phone stopped it
+// (locked, a call); the rest of the time it's stopped, so the sound hardware can sleep.
 export let audioCtx = null
-window.addEventListener('pointerdown', () => {
-  if (audioCtx) return
-  try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.() } catch {}
+let restTimer = null
+// (a call back from my break, or the chime below)
+const soundWanted = () => !!me && (changeSound || (!!me.brk && !me.brkCalled))
+for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, () => {
+  if (soundWanted() ? audioCtx?.state !== 'running' : !audioCtx?.currentTime) soundOn()
 }, {capture: true})
-export function beep() {
+// The context once it's running, or null if it isn't within half a second (no tap yet, phone
+// locked): notes given to a stopped one would all sound together whenever it next starts
+async function soundOn() {
   try {
-    const ctx = audioCtx || new (window.AudioContext || window.webkitAudioContext)()
-    ctx.resume?.()
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)()
+    clearTimeout(restTimer)
+    restTimer = setTimeout(soundRest, 1500) // (after the longest sound has ended)
+    await Promise.race([audioCtx.resume(), new Promise(r => setTimeout(r, 500))])
+    return audioCtx.state === 'running' ? audioCtx : null
+  } catch { return null }
+}
+function soundRest() {
+  if (soundWanted()) restTimer = setTimeout(soundRest, 1500)
+  else audioCtx.suspend().catch(() => {})
+}
+export async function beep() {
+  try {
+    const ctx = await soundOn()
+    if (!ctx) return
     for (const [i, f] of [880, 660, 880].entries()) {
       const o = ctx.createOscillator(), g = ctx.createGain()
       o.frequency.value = f
@@ -319,10 +338,10 @@ export function changedByOther() {
   chimedAt = Date.now()
   chime()
 }
-function chime() {
+async function chime() {
   try {
-    const ctx = audioCtx || (audioCtx = new (window.AudioContext || window.webkitAudioContext)())
-    ctx.resume?.()
+    const ctx = await soundOn()
+    if (!ctx) return
     for (const [i, f] of [660, 990].entries()) {
       const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + i * 0.12
       o.type = 'sine'
@@ -483,7 +502,8 @@ export function renderDealt() {
   box.classList.toggle('danger', worstCmd() >= CMD_LETHAL - 6)
   $('cmd-hint').textContent = !ids.length && cmdView === 'dealt' ? 'Nobody else is in the game yet.'
     : cmdView === 'taken' && mineVisible() ? 'From any commander (also off your life)' : CMD_HINT[cmdView]
-  if (!dealtOpen || cmdView !== 'dealt') return
+  // (drawn while Taken shows too: hidden, it still keeps the card the height of the taller view)
+  if (!dealtOpen) return
   const mine = me.commanders === 2 ? 2 : 1
   const dealt = id => {
     const vals = (all[id].cmd?.[selfUserId] || []).slice(0, mine)

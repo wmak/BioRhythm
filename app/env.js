@@ -91,12 +91,13 @@ if (demo) {
 // games don't fill the phone's storage. biorhythm:rooms remembers when each game was last used.
 const ROOM_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 const ROOM_KEY = /^biorhythm:[A-Za-z]+:([A-Z0-9]{4,6})$/
-const roomsSeen = () => { const r = store.get('biorhythm:rooms', {}); return r && typeof r === 'object' && !Array.isArray(r) ? r : {} }
-const touchedAt = {}
-// Called whenever a game is opened or saved (at most once a minute per game)
+export const roomsSeen = () => { const r = store.get('biorhythm:rooms', {}); return r && typeof r === 'object' && !Array.isArray(r) ? r : {} }
+const touched = {code: null, at: 0}
+// Called whenever a game is opened or saved (at most once a minute, unless it's another game than
+// the last: the home page offers the newest)
 export function touchRoom(code) {
-  if (!code || demo || Date.now() - (touchedAt[code] ?? 0) < 60000) return
-  touchedAt[code] = Date.now()
+  if (!code || demo || (touched.code === code && Date.now() - touched.at < 60000)) return
+  Object.assign(touched, {code, at: Date.now()})
   store.set('biorhythm:rooms', {...roomsSeen(), [code]: Date.now()})
 }
 function forgetOldRooms() {
